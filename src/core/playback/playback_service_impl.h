@@ -76,6 +76,7 @@ public:
     void setVolume(int percent) override;
     bool volumeAvailable() const override { return m_volumeAvailable; }
     QString volumeUnavailableReason() const override;
+    RateConversionStatus rateConversion() const override { return m_rateStatus; }
 
     /// 核心內部：指定輸出後端（測試用 Capture；之後輸出面板選裝置時用）。會先停止播放。
     /// 沒有指定時，第一次播放用 OutputRegistry 的第一個輸出路徑的第一個裝置。
@@ -161,6 +162,8 @@ private:
     void onTokenChanged(quint64 token);
     void onFinished();
     void stopEngine();
+    /// 從目前位置重開前：引擎在 UI 執行緒手上（沒有開始中的要求）時先淡出（AC-20-3）。
+    void fadeOutEngine();
     void stopWithError(const QString& error);
     /// 裝置錯誤給使用者看的原因（AC-02-4）；技術細節寫進日誌。
     QString deviceErrorText(OutputErrorKind kind, const Error& error) const;
@@ -171,9 +174,16 @@ private:
     quint64 upcomingId() const;
     /// 佇列改變後：自動接續的下一首變了就撤回引擎已預開的那首。
     void afterQueueChange(quint64 upcomingBefore);
+    /// 輪詢時：轉換器出錯（關掉它、通知）或設定改變，正在播的受影響就從目前位置重開
+    /// （AC-20-3、AC-20-7）。重開了回傳 true。
+    bool checkRateConverter();
+    /// 輪詢時：處理器要求重做（AC-21-6），正在播的收不回緩衝（經轉換器、DSD 轉 PCM）就從目前位置
+    /// 重開；PCM 由引擎自己收回重做，DSD 直通不做事。重開了回傳 true。
+    bool checkProcessorRedo();
 
     SourceRegistryImpl& m_sources;
     OutputRegistryImpl& m_outputs;
+    ProcessorChainImpl& m_processors;
     PlaybackQueue m_queue;
     std::unique_ptr<IOutputBackend> m_backend;
     OutputChoice m_choice;
@@ -195,6 +205,13 @@ private:
     bool m_outputHasVolume = false;
     /// 目前的曲目能不能調音量（DSD 直通時不能）；停止時回到 true。
     bool m_volumeAvailable = true;
+    /// 正在播的曲目經不經轉換器（暫停時保留，停止時 Off）。
+    RateConversionStatus m_rateStatus;
+    /// 這次播放開始時用的轉換器世代（和處理器鏈的比對，知道設定改了沒）。
+    quint64 m_converterGeneration = 0;
+    /// 看過的處理器重做要求的世代，與上次因它重開的時間（拖曳時兩次重開之間照常播一段）。
+    quint64 m_redoGeneration = 0;
+    std::chrono::steady_clock::time_point m_lastRedoRestart{};
     QTimer m_timer;
     /// 有要求還沒回來：引擎在背景執行緒手上，poll() 與輸出狀態不讀它。
     bool m_starting = false;

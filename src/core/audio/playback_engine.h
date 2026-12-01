@@ -2,6 +2,7 @@
 
 #include "audio/next_track.h"
 #include "audio/processor_chain_impl.h"
+#include "audio/render_fade.h"
 #include "audio/ring_buffer.h"
 #include "audio/sample_convert.h"
 #include "audio/volume_processor.h"
@@ -9,6 +10,7 @@
 #include <auralis/audio_output.h>
 #include <auralis/audio_source.h>
 #include <auralis/dsd.h>
+#include <auralis/rate_converter.h>
 
 #include <QStringList>
 
@@ -53,6 +55,10 @@ public:
         bool volumeAvailable = true;
         /// 音量不是 100% 而且能調時的原因「音量 n%」（也在 reasons 的最後一項）；否則為空。
         QString volumeReason;
+        /// 這首有沒有經取樣率轉換器、沒經的原因與來源／送出的取樣率（給畫面）。
+        RateConversionStatus rate;
+        /// 經轉換器時的處理說明「升頻 44.1 → 352.8 kHz」（在 reasons 裡處理器之後、音量之前）。
+        QString rateReason;
     };
 
     explicit PlaybackEngine(ProcessorChainImpl& processors);
@@ -96,6 +102,9 @@ public:
                         const std::function<bool()>& cancelled = {});
     /// 停止後端與解碼執行緒並關閉裝置。沒有在播時什麼都不做。
     void stop();
+    /// 從目前位置重開之前（AC-20-3、AC-21-6）：停解碼執行緒，緩衝裡接下來的聲音淡出、再送一段靜音，
+    /// 裝置已經在送靜音才回傳，之後照常 stop()。DoP、原生 DSD 不淡出、直接換成靜音。
+    void fadeOut();
     /// 跳到正在聽的曲目的 frame（音源樣本框，從區段起點算），不重開裝置：解碼執行緒請音訊執行緒
     /// 丟掉緩衝裡舊位置的資料、音源 seek、重新填緩衝。回傳 false 表示這時做不到（沒在播、已經解完、
     /// 或下一首已經寫進緩衝），上層改用 play() 帶 offsetFrame 重來。
@@ -133,15 +142,34 @@ public:
     /// 欠載次數：解碼還沒結束、緩衝卻不夠裝置要的量（換格式時刻意排空的不算）。
     qint64 underruns() const noexcept { return m_underruns.load(std::memory_order_relaxed); }
 
+    /// 這次 play() 開始時從處理器鏈取的取樣率轉換器的世代（PlaybackService 比對設定有沒有變）。
+    quint64 rateConverterGeneration() const noexcept { return m_converterGeneration; }
+    /// 這次播放用的轉換器（沒有時 nullptr）；出錯時上層用它把處理器鏈裡的同一個關掉。
+    const RateConverter* rateConverter() const noexcept { return m_converter.get(); }
+    /// 轉換器回報錯誤的原因（AC-20-7）：解碼執行緒已停止送轉換後的資料，上層要關掉轉換器、
+    /// 通知使用者，再從目前位置重開。沒有錯誤時為空。
+    std::optional<QString> rateConverterError() const;
+    /// 這次 play() 開始時處理器鏈的重做世代（PlaybackService 從這裡起比對有沒有新的要求）。
+    quint64 processorRedoGeneration() const noexcept { return m_startRedoGeneration; }
+    /// 正在解碼的這首收不回緩衝重做（經轉換器、DSD 轉 PCM：濾波狀態移不回去），
+    /// 處理器的重做要求要由上層從目前位置重開。DSD 直通（不經處理器）與 PCM 為 false。
+    bool redoNeedsRestart() const;
+
 private:
     /// 解碼執行緒一次處理的樣本框數。
     static constexpr qint64 kChunkFrames = 4096;
     /// 緩衝滿（或等裝置送完）時解碼執行緒的等待間隔。
     static constexpr auto kFullWait = std::chrono::milliseconds(2);
-    /// 音量改變時緩衝裡留下不重做的長度（毫秒）：要夠解碼執行緒把音源移回去、解出第一個區塊。
-    static constexpr int kVolumeKeepMs = 100;
+    /// 重做緩衝（音量、處理器設定改變）時留下不重做的長度（毫秒）：要夠解碼執行緒把音源移回去、
+    /// 解出第一個區塊。
+    static constexpr int kRedoKeepMs = 100;
     /// 兩次重做之間至少隔多久：拖曳滑桿時不會每個中間值都把音源移回去一次。
-    static constexpr auto kVolumeRedoInterval = std::chrono::milliseconds(50);
+    static constexpr auto kRedoInterval = std::chrono::milliseconds(50);
+    /// 處理器參與時，接續處從舊資料交叉淡化到重做的資料的長度（毫秒）。
+    static constexpr int kRedoFadeMs = 20;
+    /// 處理器參與時，接續處之前先空跑處理器的長度（毫秒）：處理器的濾波歷史停在緩衝尾端
+    /// （約 0.4 秒後），先用接續處之前的訊號把它帶回來，重做的資料開頭才沒有暫態。
+    static constexpr int kRedoPrerollMs = 50;
     /// 每秒幾個樣本框；DSD 的一個樣本框是每聲道 32 個位元。
     static qint64 framesPerSecond(const AudioFormat& format) noexcept;
 
@@ -185,20 +213,63 @@ private:
     bool handleSeek();
     /// 處理 invalidateNextTrack()（解碼執行緒）。
     void dropNext();
-    /// 音量改變後（解碼執行緒）：請音訊執行緒把緩衝裡還沒送出的資料從尾端收回（留 kVolumeKeepMs），
-    /// 音源移回對應的位置，之後的區塊用新音量重做。只收回目前解碼的這首、增益已經穩定之後的部分。
+    /// 音量或處理器設定改變後（解碼執行緒）：請音訊執行緒把緩衝裡還沒送出的資料從尾端收回
+    /// （留 kRedoKeepMs），音源移回對應的位置，之後的區塊用新設定重做。只收回目前解碼的這首、
+    /// 增益已經穩定之後的部分；volume 為 true 時採用新音量。處理器參與時先空跑、接續處交叉淡化。
     /// 音源移不回去時回傳 false。
-    bool redoForVolume();
+    bool redoBuffer(bool volume);
+    /// 從 from 讀到 to（音源樣本框）只經處理器、不寫緩衝：讓處理器的濾波歷史對上接續處。
+    bool prerollProcessors(qint64 from, qint64 to);
+    /// 重做的接續處：把 data 開頭還在淡化範圍內的樣本框和收回的舊資料交叉淡化（PCM、不經轉換器）。
+    void blendRedo(std::byte* data, qint64 frames);
     /// DSD 曲目開裝置前：目前的包裝器轉 PCM 時準備音量（斜坡長度、浮點緩衝）並回傳 true；
     /// DoP、原生 DSD 回傳 false（音量不可用）。
     bool prepareDsdVolume(const AudioFormat& outputFormat, qint64 outputChunkFrames);
     /// DSD 的 frames 個樣本框經包裝器轉換後寫進緩衝；轉 PCM 時先套用音量。
     void produceDsdChunk(qint64 frames);
-    /// 即時路徑（render 開頭）：照 redoForVolume() 的要求收回緩衝尾端的資料。
+    /// 即時路徑（render 開頭）：照 redoBuffer() 的要求收回緩衝尾端的資料。
     void serveUnwrite() noexcept;
     /// 音源樣本框換算成輸出格式的樣本框（DSD 包裝後框數不同）。
     qint64 toOutputFrames(qint64 sourceFrames) const noexcept;
     bool hasRoomForChunk() const noexcept;
+    /// 填緩衝的迴圈還能不能再解一個區塊：沒等著重開裝置、轉換器沒出錯、緩衝有空間。
+    bool canProduce() const noexcept;
+
+    // ---- 取樣率轉換（playback_engine_convert.cpp） ----
+
+    /// 一首 PCM 曲目要用什麼格式開裝置、要不要經轉換器。
+    struct OutputPlan {
+        AudioFormat output;
+        bool convert = false;
+        RateConversionStatus::State state = RateConversionStatus::State::Off;
+    };
+    /// 依目前的轉換器與裝置能力決定（outputFormat 在這裡問，非即時執行緒）。
+    OutputPlan planOutput(const AudioFormat& source);
+    /// 開裝置前：有轉換器時問後端的裝置能力（後端有實作 DeviceCapsSource 才有）。
+    /// 開裝置前問不到時，開了之後再問一次（開了才知道能力的後端，T-143）。
+    void queryDeviceCaps(IOutputBackend& backend, quint16 channels);
+    /// PCM 曲目開裝置前（playback_engine_output.cpp）：依 m_caps 決定輸出格式、準備轉換器與音量，
+    /// 寫進 status.outputFormat 與每次寫進緩衝的最大框數。
+    OutputPlan preparePcmOutput(const AudioFormat& sourceFormat, Status& status,
+                                qint64& outputChunkFrames);
+    /// 準備 input → output 的轉換與它的緩衝（解碼執行緒或 play() 的呼叫端，可以配置）。
+    /// 失敗時記成轉換器錯誤並回傳 false（這首改照原取樣率）。
+    bool startConverter(const AudioFormat& input, const AudioFormat& output);
+    /// 64 位元浮點的 frames 個來源框（已經過處理器）轉換後經音量寫進緩衝。
+    /// 轉換器出錯時停止送出並回傳 false；要求停止時也回傳 false。
+    bool convertChunk(qint64 frames);
+    /// 曲尾或換格式前：推出濾波器裡剩下的樣本寫進緩衝。出錯或要求停止時回傳 false。
+    bool drainConverter();
+    /// 轉換後的 frames 個輸出框經音量、抖動寫進緩衝（等到緩衝有空間）。
+    bool writeConverted(qint64 frames);
+    /// 轉換器出錯：記下原因、停止送出（緩衝裡剩下的照常送完，補的靜音不算欠載）。
+    void failConverter(QString message);
+    /// 依 plan 更新狀態裡的轉換資訊與處理說明（換曲、開裝置時）。
+    void applyPlan(Status& status, const OutputPlan& plan) const;
+    /// 處理器：依曲目建立並以 format（PCM 是來源格式，DSD 轉 PCM 是包裝器轉出的格式）
+    /// prepareTrack，換掉目前的一組。DoP、原生 DSD 沒有處理器；DSD 轉 PCM 不建 ReplayGain。
+    void replaceProcessors(const AudioFormat& format, const TrackRef& track, bool dsd,
+                           bool dsdToPcm);
     void decodeLoop();
     void finishDecoding(std::optional<Error> error);
 
@@ -236,7 +307,19 @@ private:
     qint64 m_gainSettledAt = 0;
     /// 音源下一次 read() 的位置（音源樣本框）。
     qint64 m_sourceFrame = 0;
-    std::chrono::steady_clock::time_point m_lastVolumeRedo{};
+    std::chrono::steady_clock::time_point m_lastRedo{};
+    /// 解碼執行緒看過的處理器重做要求的世代（ProcessorChainImpl::redoGeneration）；
+    /// m_startRedoGeneration 是 play() 開始時的值（播放中不變，給上層讀）。
+    quint64 m_redoGeneration = 0;
+    quint64 m_startRedoGeneration = 0;
+    /// 寫到這裡為止有處理器作用過（重做時判斷收回的舊資料是不是處理過的）。
+    qint64 m_processedUntil = 0;
+    /// 接續處的交叉淡化：收回的舊資料（輸出格式）、兩份浮點緩衝、總長與進行到哪
+    /// （開裝置時配好，播放中不配置）。
+    std::vector<std::byte> m_fadeOld;
+    std::vector<double> m_fadeFloat;
+    qint64 m_fadeFrames = 0;
+    qint64 m_fadePos = 0;
     std::unique_ptr<RingBuffer> m_ring;
     std::vector<std::byte> m_readBuffer;
     std::vector<std::byte> m_dsdBuffer;
@@ -247,6 +330,23 @@ private:
     std::optional<Error> m_error;
     /// openOutput() 因 DSD 包裝器和輸出路徑不相容而沒開裝置（dsdPathRejected()）。
     bool m_dsdPathRejected = false;
+    /// 取樣率轉換：play() 從處理器鏈取一次，這次播放（含接續與換格式）都用它。
+    std::shared_ptr<RateConverter> m_converter;
+    quint64 m_converterGeneration = 0;
+    /// 目前裝置的能力（有轉換器時開裝置前問）；這次播放中以轉換後的格式開不了的格式。
+    DeviceCaps m_caps;
+    AudioFormat m_rejectedOutput;
+    /// 目前解碼的曲目經轉換器（解碼執行緒）。
+    bool m_converting = false;
+    /// 預開的下一首的輸出格式（預開時就決定）。
+    OutputPlan m_nextPlan;
+    /// 轉換器一次最多寫出的輸出框數與它的緩衝（浮點與轉回輸出格式的位元組）。
+    qint64 m_convertCapacity = 0;
+    std::vector<double> m_convertBuffer;
+    std::vector<std::byte> m_convertBytes;
+    /// 轉換器出錯：解碼執行緒不再送出，等上層重開（原因在 m_converterError，m_stateMutex 保護）。
+    std::atomic<bool> m_converterFailed{false};
+    QString m_converterError;
     std::thread m_decodeThread;
 
     // 即時路徑讀的值：play() 啟動後端前寫好，播放中不變
@@ -268,6 +368,8 @@ private:
     std::atomic<bool> m_switching{false};
     /// 跳轉：解碼執行緒設 true，音訊執行緒丟掉緩衝裡的資料後設回 false。
     std::atomic<bool> m_flushRequest{false};
+    /// fadeOut() 的淡出（音訊執行緒套用）。
+    RenderFade m_fade;
     /// seek() 的要求：位置與當時正在聽的曲目。
     std::atomic<bool> m_seekPending{false};
     std::atomic<qint64> m_seekFrame{0};

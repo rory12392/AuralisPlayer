@@ -1,0 +1,103 @@
+#pragma once
+
+#include <auralis/audio_format.h>
+#include <auralis/result.h>
+
+#include <QList>
+#include <QString>
+
+#include <optional>
+
+namespace auralis {
+
+/// 輸出裝置的能力：取樣率轉換器決定輸出格式時用（US-20 AC-20-1）。值型別。
+struct DeviceCaps {
+    /// 裝置在獨占或 ASIO 下接受的 PCM 取樣率（Hz），由小到大；空的表示不知道
+    /// （例：共享模式），轉換器這時不轉換。
+    QList<quint32> rates;
+    /// 裝置能收的最大有效位元數（16、24、32）：rates 列的每個取樣率都收的（交集），轉換器挑哪個
+    /// 取樣率都開得了；0 表示不知道。以轉換後的格式仍開不了時，引擎這首退回原取樣率。
+    quint16 maxBits = 0;
+
+    friend bool operator==(const DeviceCaps&, const DeviceCaps&) = default;
+};
+
+/// 輸出後端可以另外實作的介面：回報裝置能力。沒有實作的後端視為不知道（DeviceCaps 是空的），
+/// 有轉換器時也照原取樣率播。
+/// 執行緒：非即時執行緒（開裝置前、預開下一首時；解碼執行緒或開始播放的背景執行緒），可以問系統。
+class DeviceCapsSource {
+public:
+    virtual ~DeviceCapsSource() = default;
+    /// channels 聲道時裝置的能力（不初始化、不發聲）。
+    virtual DeviceCaps deviceCaps(quint16 channels) = 0;
+};
+
+/// 正在播的曲目有沒有經取樣率轉換器（給輸出面板與設定頁的狀態行，PlaybackService::rateConversion）。
+/// 值型別。
+struct RateConversionStatus {
+    enum class State {
+        /// 沒有轉換器（升頻關閉），或沒有在播。
+        Off,
+        /// 這首經轉換器：sourceRate → outputRate。
+        Converting,
+        /// 有轉換器但這首不轉換：裝置與上限允許的最高同族取樣率不高於來源，或裝置能力不明
+        /// （deviceRates 是空的，例：共享模式）。
+        NotHigher,
+        /// 有轉換器但這首是 DSD（DoP、原生 DSD、DSD 轉 PCM 都不經轉換器，AC-20-5）。
+        Dsd,
+    };
+    State state = State::Off;
+    /// 來源取樣率（Hz）；DSD 是 DSD 取樣率。
+    quint32 sourceRate = 0;
+    /// 實際送到裝置的取樣率（Hz；DoP 是 DSD 率 ÷ 16，原生 DSD 是 DSD 取樣率）。
+    quint32 outputRate = 0;
+    /// 決定時用的裝置取樣率（NotHigher 時算「<目標> kHz」用）；Off、Dsd 時是空的。
+    QList<quint32> deviceRates;
+
+    friend bool operator==(const RateConversionStatus&, const RateConversionStatus&) = default;
+};
+
+/// process() 與 drain() 的結果：用掉的輸入框數、寫出的輸出框數與錯誤碼。值型別。
+struct RateConvertResult {
+    qint64 consumed = 0;
+    qint64 produced = 0;
+    /// 0 成功；負值是錯誤碼（和外掛 SDK 的 AuralisResult 同一組值），原因讀 lastError()。
+    int error = 0;
+};
+
+/// 取樣率轉換器（升頻，US-20）。由 DSP 模組把作用中的 dsp 外掛包成這個介面，
+/// 交給 ProcessorChain::setRateConverter；函式和外掛 SDK 的 AuralisRateConverterApi 一一對應
+/// （prepare 對應 create：換一組輸入／輸出格式時釋放舊的、建立新的）。
+/// 處理順序：處理器（ReplayGain 100 → 等化器 200）→ 轉換器 → 音量（AC-21-7）。
+/// DSD（DoP、原生 DSD、DSD 轉 PCM）一律不經轉換器（AC-20-5）。
+/// 樣本一律是交錯的 64 位元浮點，滿刻度 ±1.0。
+/// 執行緒：同一個物件同一時間只有一條執行緒呼叫。outputFormat()、prepare()、lastError() 在
+/// 非即時執行緒（可以配置）；process()、drain()、reset()、latencyFrames() 在解碼執行緒，
+/// 不配置記憶體、不加鎖、不 I/O、不丟例外（Architecture §8）。
+class RateConverter {
+public:
+    virtual ~RateConverter() = default;
+
+    /// 給日誌看的名稱。
+    virtual QString name() const = 0;
+    /// 來源格式 source 在裝置 caps 上要轉成的輸出格式（最高同族取樣率、不超過使用者的上限）。
+    /// 這首不轉換（目標不高於來源、裝置能力不明）時回傳 std::nullopt，引擎照原取樣率播。
+    virtual std::optional<AudioFormat> outputFormat(const AudioFormat& source,
+                                                    const DeviceCaps& caps) = 0;
+    /// 準備 input → output 的轉換（output 是 outputFormat() 給的）；之前的濾波狀態丟掉。
+    virtual Result<bool> prepare(const AudioFormat& input, const AudioFormat& output) = 0;
+    /// 從 in（inFrames 框）轉出最多 outCapacity 框到 out；沒用完的輸入引擎下次再送。
+    virtual RateConvertResult process(const double* in, qint64 inFrames, double* out,
+                                      qint64 outCapacity) noexcept = 0;
+    /// 轉換器的延遲（輸出框數），引擎據此對齊播放位置。
+    virtual qint64 latencyFrames() const noexcept = 0;
+    /// 推出濾波器裡剩下的樣本（曲尾、換格式前）：寫出最多 outCapacity 框，consumed 為 0；
+    /// 引擎重複呼叫到 produced 為 0。
+    virtual RateConvertResult drain(double* out, qint64 outCapacity) noexcept = 0;
+    /// 清掉濾波狀態（跳轉時）。
+    virtual void reset() noexcept = 0;
+    /// 最近一次失敗的原因（給日誌與通知列），沒有時是空字串。
+    virtual QString lastError() const = 0;
+};
+
+} // namespace auralis

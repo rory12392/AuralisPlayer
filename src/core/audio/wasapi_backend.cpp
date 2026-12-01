@@ -5,6 +5,9 @@
 #include <QCoreApplication>
 #include <QLoggingCategory>
 
+#include <algorithm>
+#include <utility>
+
 Q_LOGGING_CATEGORY(lcWasapi, "auralis.wasapi")
 
 using Microsoft::WRL::ComPtr;
@@ -323,6 +326,40 @@ Result<std::unique_ptr<IOutputBackend>> WasapiBackendFactory::create(const QStri
     }
     return Error{QStringLiteral("找不到輸出裝置：%1").arg(deviceId), 0,
                  QStringLiteral("WasapiBackendFactory::create")};
+}
+
+DeviceCaps WasapiBackend::deviceCaps(quint16 channels) {
+    DeviceCaps caps;
+    if (m_mode != WasapiMode::Exclusive) {
+        return caps;
+    }
+    auto client = m_endpoints->activate(m_deviceId);
+    if (!client) {
+        return caps;
+    }
+    for (quint32 rate :
+         {44100u, 48000u, 88200u, 96000u, 176400u, 192000u, 352800u, 384000u, 705600u, 768000u}) {
+        // 整數 32、24-in-32、24-in-24：任一種收就算這個取樣率可以用
+        constexpr std::pair<int, int> kLayouts[] = {{32, 32}, {24, 32}, {24, 24}};
+        for (const auto& [bits, container] : kLayouts) {
+            AudioFormat format;
+            format.rate = rate;
+            format.channels = channels;
+            format.bits = static_cast<quint16>(bits);
+            format.container = static_cast<quint16>(container);
+            const WAVEFORMATEXTENSIBLE wave = toWaveFormat(format);
+            if (client.value()->IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, &wave.Format,
+                                                  nullptr) == S_OK) {
+                // 最大位元數取每個取樣率都收的（交集）：轉換器挑哪個取樣率都開得了；
+                // 取最大值時裝置在高取樣率只收較低位元數就開不了（引擎會退回原取樣率）
+                caps.maxBits =
+                    caps.rates.isEmpty() ? format.bits : std::min(caps.maxBits, format.bits);
+                caps.rates.append(rate);
+                break;
+            }
+        }
+    }
+    return caps;
 }
 
 Result<QStringList> WasapiBackendFactory::probeExclusiveFormats(const QString& deviceId) {

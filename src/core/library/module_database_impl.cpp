@@ -45,6 +45,9 @@ QSet<QString> ownedTables(const QString& moduleCode) {
     if (moduleCode == QLatin1String("LYR")) {
         return {QStringLiteral("lyrics_cache")};
     }
+    if (moduleCode == QLatin1String("DSP")) {
+        return {QStringLiteral("eq_presets")};
+    }
     return {};
 }
 

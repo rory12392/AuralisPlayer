@@ -1,0 +1,11 @@
+{
+    "id": "FixturePrivateUpsampler",
+    "name": "測試用私人升頻",
+    "type": "dsp",
+    "version": "@PROJECT_VERSION@",
+    "appVersion": { "min": "@PROJECT_VERSION@", "max": "@PROJECT_VERSION@" },
+    "abi": 2,
+    "dll": "FixturePrivateUpsampler.dll",
+    "license": "GPL-3.0-only",
+    "url": "https://github.com/rory12392/AuralisPlayer"
+}

@@ -4,7 +4,8 @@
 用法：python check_collect_sources.py <repo 根目錄> <建置資料夾> <暫存資料夾>
 結束碼 0：
 - 有本專案原始碼（git archive，指定的 commit）；
-- 發佈包用到的 vcpkg port（ffmpeg、sqlite3、taglib、utfcpp、uchardet、libebur128、zlib；ASIO=ON 加 asiosdk）
+- 發佈包用到的 vcpkg port（ffmpeg、sqlite3、taglib、utfcpp、uchardet、libebur128、zlib、soxr（內建的升頻外掛，
+  T-130）；ASIO=ON 加 asiosdk）
   每個都在 vcpkg 的 downloads 找到 SHA-512 相符的原始碼封存，port 目錄和 baseline 的樹一致；
 - 只在測試用的 catch2 不在清單；
 - Qt 的 qtbase、qtdeclarative、qtsvg 有 6.12.1 的 commit 與原始碼封存網址；
@@ -20,7 +21,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-RUNTIME_PORTS = {"ffmpeg", "sqlite3", "taglib", "utfcpp", "uchardet", "libebur128", "zlib"}
+RUNTIME_PORTS = {"ffmpeg", "sqlite3", "taglib", "utfcpp", "uchardet", "libebur128", "zlib",
+                 "soxr"}
 QT_MODULES = {"qtbase", "qtdeclarative", "qtsvg"}
 
 

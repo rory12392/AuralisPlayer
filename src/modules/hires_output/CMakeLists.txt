@@ -71,9 +71,10 @@ target_link_libraries(auralis_mod_hires_output PRIVATE auralis_mod_hires_output_
     auralis_mod_hires_output_qmlplugin)
 
 # ASIO 輸出不在模組裡（T-103）：它是 output 類型的外掛（src/plugins/asio/，另一個 DLL），
-# 模組啟動時向核心要已載入的 output 外掛，經 output_plugin_api.h 的介面註冊輸出路徑。
-# 模組與主程式永遠不連結 ASIO SDK（隔離測試 boundary.no_asio_sdk_links 檢查）
-target_sources(auralis_mod_hires_output PRIVATE output_plugin_api.h)
+# 模組啟動時向核心要已載入的 output 外掛，經 output_plugin_api.h 的轉接層（ABI 2 的 C 契約，T-136）
+# 註冊輸出路徑。模組與主程式永遠不連結 ASIO SDK（隔離測試 boundary.no_asio_sdk_links 檢查）
+target_sources(auralis_mod_hires_output PRIVATE output_plugin_adapter.cpp output_plugin_api.h)
+target_link_libraries(auralis_mod_hires_output PRIVATE auralis::plugin_sdk)
 
 # T-30 硬體探針：獨立的命令列工具，不進主程式與打包；只在 AURALIS_WITH_ASIO=ON 時建置
 if(TARGET auralis::asiosdk)

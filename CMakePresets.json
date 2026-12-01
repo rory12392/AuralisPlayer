@@ -27,7 +27,8 @@
         "CMAKE_BUILD_TYPE": "Release",
         "AURALIS_DEV_UI": "OFF",
         "AURALIS_DEV_BUILD": "OFF",
-        "AURALIS_WITH_ASIO": "ON"
+        "AURALIS_WITH_ASIO": "ON",
+        "AURALIS_RELEASE_CONFIG": "ON"
       }
     }
   ],

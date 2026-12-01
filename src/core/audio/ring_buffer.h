@@ -68,6 +68,13 @@ public:
         return n;
     }
 
+    /// 生產者：讀回寫入位置之後的 bytes 個位元組（剛被 unwrite() 收回、還沒被新資料蓋掉的部分），
+    /// 不移動任何位置。只能在 unwrite() 之後、下一次 write() 之前，而且 bytes 不超過收回的量。
+    /// 重做緩衝時拿舊的資料和新的交叉淡化。
+    void peekUnwritten(std::byte* dest, std::size_t bytes) const noexcept {
+        copyOut(m_write.load(std::memory_order_relaxed), dest, bytes);
+    }
+
 private:
     static std::size_t roundUp(std::size_t n) noexcept {
         std::size_t c = 1;

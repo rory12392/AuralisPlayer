@@ -12,6 +12,7 @@ add_library(auralis_asio_impl STATIC
     asio_backend.h
     asio_backend_factory.cpp
     asio_backend_factory.h
+    asio_caps.cpp
     asio_control_thread.cpp
     asio_control_thread.h
     asio_drivers.cpp
@@ -22,13 +23,13 @@ add_library(auralis_asio_impl STATIC
     asio_samples.cpp
     asio_samples.h
 )
-# 後端用 OUT 的 DopSink（DoP 退路）與 OUT 和外掛之間的介面標頭（output_plugin_api.h）
+# 後端用 OUT 的 DopSink（DoP 退路）
 target_include_directories(auralis_asio_impl PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
     ${PROJECT_SOURCE_DIR}/src/modules/hires_output)
 target_link_libraries(auralis_asio_impl PUBLIC auralis::core_api auralis::asiosdk)
 # IASIO 介面的宣告需要完整的 COM 標頭（interface 巨集）
-set_source_files_properties(asio_backend.cpp asio_drivers.cpp asio_dsd.cpp asio_render.cpp
-    PROPERTIES COMPILE_OPTIONS /UWIN32_LEAN_AND_MEAN)
+set_source_files_properties(asio_backend.cpp asio_caps.cpp asio_drivers.cpp asio_dsd.cpp
+    asio_render.cpp PROPERTIES COMPILE_OPTIONS /UWIN32_LEAN_AND_MEAN)
 
 add_library(auralis_plugin_asio SHARED
     asio_plugin.cpp
@@ -36,7 +37,8 @@ add_library(auralis_plugin_asio SHARED
     ${PROJECT_SOURCE_DIR}/src/modules/hires_output/dop_sink.cpp
     ${PROJECT_SOURCE_DIR}/src/core/platform/hresult_error.cpp
 )
-target_link_libraries(auralis_plugin_asio PRIVATE auralis_asio_impl)
+# 進入點與函式表照外掛 SDK 的 C 契約（ABI 2，T-136）
+target_link_libraries(auralis_plugin_asio PRIVATE auralis_asio_impl auralis::plugin_sdk)
 target_compile_definitions(auralis_plugin_asio PRIVATE
     AURALIS_ASIO_PLUGIN_ID="${AURALIS_ASIO_PLUGIN_ID}")
 set_target_properties(auralis_plugin_asio PROPERTIES

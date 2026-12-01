@@ -6,12 +6,13 @@
 
 namespace auralis {
 
-/// 外掛類型。架構預留多種，這一版只接受 Output（其他類型載入時拒絕，狀態「這一版不支援」）。
+/// 外掛類型。架構預留多種，這一版接受 Output 與 Dsp（其他類型載入時拒絕，狀態「這一版不支援」）。
 /// 每種類型由一個模組接手（pluginTypeOwner）：模組啟動時向 PluginRegistry 要自己類型的外掛。
+/// 接手的模組不存在或被停用時，外掛照樣載入、狀態已啟用，只是沒有人取用。
 enum class PluginType {
     Output,  ///< 輸出路徑（"output"，OUT 接手；第一個是 ASIO 輸出）
     Decoder, ///< 解碼（"decoder"，下一版）
-    Dsp,     ///< 訊號處理（"dsp"，下一版）
+    Dsp,     ///< 訊號處理（"dsp"，DSP 接手：等化器等處理器與升頻）
     Ui,      ///< 介面（"ui"，下一版）
 };
 
@@ -44,7 +45,16 @@ inline bool pluginTypeFromString(const QString& text, PluginType& type) {
 
 /// 這個類型由哪個模組接手（模組代碼，例 "OUT"）；這一版不支援的類型回傳空字串。
 inline QString pluginTypeOwner(PluginType type) {
-    return type == PluginType::Output ? QStringLiteral("OUT") : QString();
+    switch (type) {
+    case PluginType::Output:
+        return QStringLiteral("OUT");
+    case PluginType::Dsp:
+        return QStringLiteral("DSP");
+    case PluginType::Decoder:
+    case PluginType::Ui:
+        break;
+    }
+    return {};
 }
 
 /// 一個已載入、啟用中的外掛。api 是外掛進入點給的、依類型的介面指標，

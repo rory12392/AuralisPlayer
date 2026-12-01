@@ -1,5 +1,6 @@
 #pragma once
 
+#include <auralis/rate_converter.h>
 #include <auralis/services.h>
 
 #include <QList>
@@ -108,6 +109,14 @@ public:
     /// 不能調的原因，給使用者看（例：「DSD 直通時無法調整音量」）；能調時為空。
     virtual QString volumeUnavailableReason() const = 0;
 
+    // ---- 取樣率轉換（US-20） ----
+
+    /// 正在播的曲目有沒有經取樣率轉換器（ProcessorChain::setRateConverter）、沒經的原因，
+    /// 以及來源與實際送到裝置的取樣率（設定頁與輸出面板的升頻狀態行）。停止時是 Off，
+    /// 暫停時保留這首的狀態。處理說明「升頻 44.1 → 352.8 kHz」另外列在 outputStatus().reasons
+    /// （處理器之後、音量之前）。
+    virtual RateConversionStatus rateConversion() const { return {}; }
+
 signals:
     /// 正在聽的曲目換了（自動接續、跳到別首、重複單曲重播）；讀 currentEntry()。
     void trackChanged();
@@ -131,6 +140,13 @@ signals:
     void volumeAvailableChanged(bool available);
     /// 開不了某一首、已跳到下一首（AC-01-3）。reason 是給使用者看的原因。
     void trackSkipped(const auralis::TrackRef& track, const QString& reason);
+    /// rateConversion() 改變時（換曲、開始、停止、轉換器設定改變）。
+    void rateConversionChanged(const auralis::RateConversionStatus& status);
+    /// 取樣率轉換器處理時回報錯誤（AC-20-7）：核心已經把它從處理器鏈拿掉（等於
+    /// setRateConverter(nullptr)），並從目前位置以原取樣率重開裝置繼續；其他處理器照常。
+    /// 給 DSP 顯示通知列、取消勾選「開啟升頻」。reason 是轉換器的 lastError()（技術細節，
+    /// 給日誌；通知列的文字由 DSP 依畫面規格寫）。
+    void rateConverterFailed(const QString& reason);
 
 protected:
     explicit PlaybackService(QObject* parent = nullptr) : QObject(parent) {}

@@ -13,11 +13,12 @@ Windows 桌面音樂播放器，給重視位元完美輸出、管理大型本機
 - **位元完美輸出**：WASAPI 獨占模式以來源的取樣率與位元深度開裝置、不重取樣；也可以選 WASAPI 共享。ASIO® 輸出由預先安裝的官方外掛提供。播放列顯示輸出路徑、格式與是否位元完美，不用進設定頁就能切換輸出。
 - **DSD**：播放 DSF、DFF（DSD64／128／256），輸出方式可選 DoP、ASIO 原生 DSD、轉 PCM 176.4 kHz。
 - **音量與 ReplayGain**：音量 100% 時維持位元完美；ReplayGain（音軌／專輯、防止削波），沒有標籤的曲目可以計算 R128 增益（只存在程式的資料庫，不寫音樂檔）。
+- **音訊處理**：升頻到輸出裝置支援的最高同族取樣率（libsoxr，上限可選 192／384／768 kHz）；10 段參數等化器，可以匯入 AutoEQ／Equalizer APO 的參數檔。兩者預設關閉，關閉時維持位元完美。
 - **音樂庫**：加入音樂資料夾後自動掃描（標籤、封面、CUE）並監看變動；專輯、藝人、資料夾、所有曲目四種瀏覽（所有曲目可以加位元率、加入時間等欄位並排序）；即時搜尋與篩選。音樂檔與資料夾只讀不改。
 - **播放清單**：建立與編輯播放清單；匯入 m3u／m3u8／pls 與 foobar2000 的 .fpl，找不到的檔案列出原因並可以重新對應資料夾；匯出 .m3u8。
 - **歌詞與全螢幕**：同步歌詞（本機 .lrc、內嵌歌詞，或從 LRCLIB 自動查詢，可以關閉）；全螢幕正在播放畫面，有自己的深色、淺色或跟隨主程式。
 - **Windows 整合**：系統媒體控制（媒體鍵、音量面板的曲目資訊與封面）；深色與淺色主題，可以跟隨系統；介面縮放（跟隨系統或 100%–200%）。
-- **外掛**：設定頁的「外掛」可以檢視、停用、匯入外掛。這一版只開放官方的 ASIO 外掛。
+- **外掛**：設定頁的「外掛」可以檢視、停用、匯入外掛。這一版只開放官方外掛：ASIO 輸出與升頻（AuralisUpsampler），都預先安裝。
 
 ## 需求
 
@@ -64,7 +65,8 @@ $env:AURALIS_DATA_DIR = "$PWD\.localdata\app"
 - 只在 Windows 11 上驗證過。
 - 副檔名和實際格式不符的檔案無法播放；只開啟本機檔案，不開啟網址，播放清單裡的網路路徑不播放。
 - .cue 和音檔放在不同資料夾時不會分軌（音檔照常以整檔收錄）。
-- DSD 播放時（包括轉 PCM）不能調音量，ReplayGain 不作用。
+- DSD 播放時（包括轉 PCM）不能調音量，ReplayGain 不作用；DSD 直通時不能用等化器，DSD 曲目不升頻。
+- 升頻中或 DSD 轉 PCM 時調整等化器，會從目前位置重開輸出（短暫停頓）。
 - 對外連線只有歌詞查詢（LRCLIB），可以在設定關閉。
 - 外掛只接受和程式同一版本的官方外掛；第三方外掛還沒開放。
 - 從舊版升級後音樂庫的資料庫格式跟著升級，舊版不能再開（升級前的備份留在資料夾的 `library.db.bak-v<舊版本>`）。
@@ -76,6 +78,8 @@ $env:AURALIS_DATA_DIR = "$PWD\.localdata\app"
 本專案採用 GNU General Public License 第 3 版（GPL-3.0-only，全文在 `LICENSE`）。發佈的 zip 與安裝檔整體以 GPLv3 散布；第三方元件的授權見 `THIRD-PARTY-NOTICES.txt` 與 [docs/NOTICES.md](docs/NOTICES.md)。
 
 ASIO 輸出外掛隨主程式預先安裝（程式資料夾的 `plugins\AuralisAsio\`，可以在設定頁的「外掛」停用）。外掛使用 Steinberg ASIO SDK 2.3.4 授權檔中的 GPLv3 選項；SDK 只編進外掛的 DLL，主程式本身不含。
+
+升頻外掛同樣隨主程式預先安裝（`plugins\AuralisUpsampler\`），透過獨立的 `soxr.dll` 使用 libsoxr（LGPL-2.1 或更新版本）；授權全文在該資料夾的 `licenses\`。
 
 `src/plugins/asio/logo/` 的 ASIO Compatible 標誌是 Steinberg Media Technologies GmbH 的商標圖檔（取自 ASIO SDK 2.3.4，未修改），**不屬於本專案的 GPLv3 授權**，只能照 Steinberg 的《ASIO Usage Guidelines》使用。
 

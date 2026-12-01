@@ -16,7 +16,7 @@
 
 namespace auralis::test {
 
-/// 假外掛 DLL（tests/core/plugins/fake_plugin.cpp 建出來的）的路徑：mode 是 ok、throw、null、abi。
+/// 假外掛 DLL（tests/core/plugins/fake_plugin.cpp 建出來的）的路徑：mode 見那個檔的開頭。
 inline QString fakePluginDll(const QString& mode) {
     return QStringLiteral(AURALIS_FAKE_PLUGINS "/fake_plugin_%1.dll").arg(mode);
 }

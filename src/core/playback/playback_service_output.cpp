@@ -56,6 +56,61 @@ Result<bool> PlaybackServiceImpl::switchOutput(const OutputChoice& choice) {
     return Error{failure, 0, QStringLiteral("PlaybackServiceImpl::switchOutput")};
 }
 
+bool PlaybackServiceImpl::checkRateConverter() {
+    bool restart = false;
+    if (const auto failure = m_engine.rateConverterError()) {
+        // 轉換器出錯（AC-20-7）：只關掉它（模組已經換成別的就不動），通知 DSP，
+        // 再以原取樣率從目前位置繼續；解碼執行緒已經停止送轉換後的資料
+        qCWarning(lcPlayback).noquote() << "取樣率轉換器錯誤：" << *failure;
+        m_processors.clearRateConverter(m_engine.rateConverter());
+        emit rateConverterFailed(*failure);
+        restart = true;
+    }
+    const quint64 generation = m_processors.rateConverter().generation;
+    if (generation != m_converterGeneration) {
+        // 設定改了（開啟、關閉、換外掛）：引擎在開始播放時取轉換器，接續的曲目也照那時的設定，
+        // 所以一律從目前位置重開，之後的曲目才用新的設定
+        restart = true;
+        m_converterGeneration = generation;
+    }
+    const auto entry = m_queue.current();
+    if (!restart || !entry) {
+        return false;
+    }
+    // 丟掉緩衝裡還沒播的部分，從目前位置以新的設定重開裝置（AC-20-3，允許短暫停頓）；
+    // 關之前先淡出，切斷點不在有聲音的地方
+    fadeOutEngine();
+    stopEngine();
+    startEntry(entry, m_positionMs);
+    return true;
+}
+
+bool PlaybackServiceImpl::checkProcessorRedo() {
+    // 拖曳等化器時要求接連而來：兩次重開至少隔這麼久，之間照常播（不然一路都在停頓）
+    constexpr auto kRestartInterval = std::chrono::milliseconds(250);
+    const quint64 generation = m_processors.redoGeneration();
+    if (generation == m_redoGeneration) {
+        return false;
+    }
+    if (!m_engine.redoNeedsRestart()) {
+        // PCM 由解碼執行緒自己收回緩衝重做；DSD 直通不經處理器
+        m_redoGeneration = generation;
+        return false;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    const auto entry = m_queue.current();
+    if (now - m_lastRedoRestart < kRestartInterval || !entry) {
+        return false; // 世代不記下：下一次輪詢再看
+    }
+    // 經轉換器、DSD 轉 PCM：濾波狀態移不回去，收不回緩衝，改從目前位置重開（允許短暫停頓）
+    m_redoGeneration = generation;
+    m_lastRedoRestart = now;
+    fadeOutEngine();
+    stopEngine();
+    startEntry(entry, m_positionMs);
+    return true;
+}
+
 QString PlaybackServiceImpl::deviceErrorText(OutputErrorKind kind, const Error& error) const {
     qCWarning(lcPlayback).noquote() << "輸出裝置錯誤：" << error.call << error.message;
     switch (kind) {

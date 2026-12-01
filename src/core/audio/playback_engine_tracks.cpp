@@ -1,21 +1,11 @@
-// 播放引擎的曲目接續（US-05）：預開下一首、同格式無縫接續、換格式時的靜音切換、區段與位置。
+// 播放引擎的曲目接續（US-05）：預開下一首、同格式無縫接續、區段、位置與跳轉
+// （換格式時的靜音切換在 playback_engine_switch.cpp）。
 // 除了 setNextTrackProvider() 與 position()，這裡的函式都在解碼執行緒（或 play() 先填緩衝時）呼叫。
 #include "audio/playback_engine.h"
 
-#include <QCoreApplication>
-
 #include <algorithm>
-#include <cstring>
 
 namespace auralis::core {
-
-namespace {
-
-/// 換格式時頭尾各送多少毫秒的數位靜音：關裝置前確定裝置已經在送靜音、重開後 DAC 鎖定新取樣率時
-/// 也是靜音，切換處不會有爆音（AC-05-3）。
-constexpr int kSwitchSilenceMs = 50;
-
-} // namespace
 
 void PlaybackEngine::setNextTrackProvider(NextTrackProvider* provider) noexcept {
     m_provider.store(provider, std::memory_order_release);
@@ -49,7 +39,7 @@ PlaybackEngine::Position PlaybackEngine::position() const {
 bool PlaybackEngine::prefill(const std::function<bool()>& cancelled) {
     bool more = true;
     // 開始播放的要求被取代時停在區塊之間，不再讀檔（play() 接著停止並回報取消）
-    while (more && !m_reopenPending && hasRoomForChunk() && !(cancelled && cancelled())) {
+    while (more && canProduce() && !(cancelled && cancelled())) {
         more = produceChunk();
     }
     if (!more) {
@@ -72,27 +62,65 @@ void PlaybackEngine::prefetchNext() {
     if (m_next && !m_next->source) {
         m_next.reset();
     }
+    // 下一首的輸出格式在預開時就決定（有轉換器時問它；DSD 照來源格式比對）
+    m_nextPlan = {};
+    if (m_next) {
+        const AudioFormat format = m_next->source->format();
+        m_nextPlan = DsdFormat::from(format).isValid() ? OutputPlan{format} : planOutput(format);
+    }
 }
 
 bool PlaybackEngine::advanceSource() {
     prefetchNext();
     if (!m_next) {
+        // 播完了：推出轉換器裡剩下的樣本（曲尾的群延遲）再結束
+        if (m_converting) {
+            drainConverter();
+        }
         return false;
     }
     const AudioFormat format = m_next->source->format();
-    if (!(format == m_status.sourceFormat)) {
-        // 格式不同：等緩衝裡的這首送完再重開裝置（decodeLoop → switchOutput）
+    const bool dsd = m_activeDsdSink || DsdFormat::from(format).isValid();
+    // 同一個裝置接著播：DSD 看來源格式；PCM 看決定好的輸出格式（經轉換器時來源可以不同）
+    const bool sameDevice =
+        dsd ? format == m_status.sourceFormat : m_nextPlan.output == m_status.outputFormat;
+    // 同輸出格式、同來源格式、都經轉換器：保留濾波狀態直接接續（無縫，AC-20-4）
+    const bool keepConverter =
+        sameDevice && m_converting && m_nextPlan.convert && format == m_status.sourceFormat;
+    if (m_converting && !keepConverter && !drainConverter()) {
+        return true; // 出錯（等上層重開）或要求停止
+    }
+    if (!sameDevice) {
+        // 格式不同：等緩衝裡的這首送完再重開裝置（decodeLoop → switchOutput）。
+        // m_converting 留著：緩衝裡的這首是轉換過的，等著重開的空窗裡重做、跳轉都照轉換的路徑；
+        // 重開時 openOutput() 依下一首重設
         m_reopenPending = true;
         return true;
     }
-    // 格式相同：在同一個裝置上緊接著寫進緩衝。處理器每首一個新實例（註冊的變更從下一首起作用）
-    if (!m_activeDsdSink) {
-        auto processors = m_chain.createAll();
-        for (const auto& processor : processors) {
-            processor->prepareTrack(format, m_next->track);
+    OutputPlan plan = m_nextPlan;
+    if (!dsd && !keepConverter) {
+        m_converting = plan.convert && startConverter(format, plan.output);
+        if (m_converterFailed.load(std::memory_order_acquire)) {
+            return true; // 準備失敗：等上層重開（這時的輸出格式已經是轉換後的）
         }
+    }
+    if (!(format == m_status.sourceFormat)) {
+        // 經轉換器時來源格式可以不同：讀檔的緩衝照新的來源格式
+        m_readBuffer.assign(static_cast<std::size_t>(kChunkFrames * format.bytesPerFrame()),
+                            std::byte{0});
+    }
+    // 在同一個裝置上緊接著寫進緩衝。處理器每首一個新實例（註冊的變更從下一首起作用）
+    if (dsd) {
+        replaceProcessors(m_status.outputFormat, m_next->track, true, m_status.volumeAvailable);
+    } else {
+        replaceProcessors(format, m_next->track, false, false);
+    }
+    {
         const std::lock_guard lock(m_stateMutex);
-        m_processors.swap(processors);
+        m_status.sourceFormat = format;
+        if (!dsd) {
+            applyPlan(m_status, plan);
+        }
     }
     EngineTrack next = std::move(*m_next);
     m_next.reset();
@@ -113,8 +141,11 @@ Result<bool> PlaybackEngine::beginTrack(EngineTrack track) {
         while (m_marks.size() > 1 && m_marks[1].start <= rendered) {
             m_marks.pop_front();
         }
-        // 從中間開始時，位置一開始就是 offset（從區段起點算）
-        m_marks.push_back(TrackMark{track.token, m_writtenFrames - toOutputFrames(offset)});
+        // 從中間開始時，位置一開始就是 offset（從區段起點算）；經轉換器時第一個樣本晚
+        // latencyFrames() 才出現在輸出裡
+        const qint64 latency = m_converting ? m_converter->latencyFrames() : 0;
+        m_marks.push_back(
+            TrackMark{track.token, m_writtenFrames - toOutputFrames(offset) + latency});
     }
     const qint64 first = track.startFrame + offset;
     if (first > 0) {
@@ -189,15 +220,33 @@ bool PlaybackEngine::handleSeek() {
     // 2. 音源移到新位置；已經預開的下一首仍然是這首之後的那首，保留
     const qint64 frame = m_seekFrame.load(std::memory_order_relaxed);
     const qint64 target = m_trackStart + frame;
-    auto sought = m_source->seek(target);
-    if (!sought) {
-        m_error = sought.error();
+    // 處理器作用中（PCM）：先空跑目標前一小段，濾波歷史對上新位置，不帶著舊位置的歷史（AC-21-6）。
+    // DSD 轉 PCM 的處理器接在包裝器之後，音源是 DSD 位元流，不空跑
+    bool anyActive = false;
+    for (const auto& processor : m_processors) {
+        anyActive = anyActive || processor->isActive();
+    }
+    const qint64 preroll = framesPerSecond(m_status.sourceFormat) * kRedoPrerollMs / 1000;
+    const qint64 from =
+        anyActive && !m_activeDsdSink ? std::max(m_trackStart, target - preroll) : target;
+    auto sought = m_source->seek(from);
+    // 空跑失敗時 prerollProcessors 已記下原因
+    if (!sought || (from < target && !prerollProcessors(from, target))) {
+        if (!sought) {
+            m_error = sought.error();
+        }
         m_switching.store(false, std::memory_order_release);
         const std::lock_guard lock(m_stateMutex);
         m_seekInFlight = false;
         return false;
     }
     m_reopenPending = false;
+    // 重做的交叉淡化還沒做完時放棄：舊資料是跳轉前的位置
+    m_fadeFrames = 0;
+    if (m_converting) {
+        // 跳轉後不能留下舊位置的濾波狀態（殘響）
+        m_converter->reset();
+    }
     m_sourceFrame = target;
     m_segmentLeft = m_trackEnd >= 0 ? std::max<qint64>(0, m_trackEnd - target) : -1;
     const qint64 length = m_source->lengthFrames();
@@ -208,174 +257,34 @@ bool PlaybackEngine::handleSeek() {
         // 緩衝是空的，送出的框數不會再變：從這裡重新對齊寫入位置與標記
         const std::lock_guard lock(m_stateMutex);
         const qint64 rendered = m_renderedFrames.load(std::memory_order_relaxed);
+        const qint64 latency = m_converting ? m_converter->latencyFrames() : 0;
         m_marks.assign(1, TrackMark{m_seekToken.load(std::memory_order_relaxed),
-                                    rendered - toOutputFrames(frame)});
+                                    rendered - toOutputFrames(frame) + latency});
         m_writtenFrames = rendered;
         m_trackWriteStart = rendered;
         m_gainSettledAt = rendered;
+        m_processedUntil = rendered;
         // 這段時間又有新的要求（讀 m_seekFrame 之後才送來的）時，位置繼續回報它的目標
         m_seekInFlight = m_seekPending.load(std::memory_order_acquire);
     }
-    // 3. 先填滿緩衝再恢復欠載計數
+    // 3. 先填滿緩衝再恢復欠載計數（轉換器出錯時不恢復：之後補的靜音是等上層重開，AC-20-6）
     bool more = true;
-    while (more && !m_reopenPending && hasRoomForChunk()) {
+    while (more && canProduce()) {
         more = produceChunk();
     }
-    m_switching.store(false, std::memory_order_release);
+    m_switching.store(m_converterFailed.load(std::memory_order_acquire), std::memory_order_release);
     return more;
 }
 
 void PlaybackEngine::dropNext() {
     // 換格式等著重開裝置時也撤得回：目前的音源已經讀到結尾，下一個區塊會再問一次提供者
+    if (m_reopenPending && m_converting) {
+        // 轉換器已經 drain 過：新的下一首照同一個轉換接續時從乾淨的狀態開始
+        m_converter->reset();
+    }
     m_next.reset();
     m_reopenPending = false;
     m_askedNext = false;
-}
-
-bool PlaybackEngine::switchOutput() {
-    const auto stopRequested = [this] {
-        return m_stopDecoding.load(std::memory_order_acquire);
-    };
-    // 1. 排空：讓裝置把這首剩下的資料送完，之後 render 補的都是靜音（刻意排空，不算欠載）。
-    // DSD 先經包裝器寫一段靜音碼：有濾波狀態的包裝器（轉 PCM）要再餵濾波器長度的資料，
-    // 曲目最後一段才推得出來，不會被 render 補的靜音取代（50 ms 遠大於濾波器長度）
-    m_switching.store(true, std::memory_order_release);
-    if (m_activeDsdSink && !writeSilence(kSwitchSilenceMs)) {
-        return true;
-    }
-    while (m_ring->readable() > 0) {
-        if (stopRequested()) {
-            return true;
-        }
-        std::this_thread::sleep_for(kFullWait);
-    }
-    // 2. 再送一段靜音，確定裝置緩衝裡已經全是靜音才停，不會在有聲音的地方被切斷
-    const qint64 silence = framesPerSecond(m_status.outputFormat) * kSwitchSilenceMs / 1000;
-    const qint64 base = m_paddedFrames.load(std::memory_order_acquire);
-    while (m_paddedFrames.load(std::memory_order_acquire) - base < silence) {
-        if (stopRequested()) {
-            return true;
-        }
-        std::this_thread::sleep_for(kFullWait);
-    }
-    m_backend->stop();
-    m_backend->close();
-
-    // 3. 以下一首的格式重開裝置；開不了時回報是哪一首（種類看後端的 lastErrorKind()）
-    m_reopenPending = false;
-    EngineTrack next = std::move(*m_next);
-    m_next.reset();
-    const auto fail = [this, token = next.token](Error error) {
-        const std::lock_guard lock(m_stateMutex);
-        m_marks.assign(1, TrackMark{token, 0});
-        m_renderedFrames.store(0, std::memory_order_relaxed);
-        // 後端沒在跑，換成空的緩衝讓 isFinished() 成立
-        m_ring = std::make_unique<RingBuffer>(1);
-        m_error = std::move(error);
-        return false;
-    };
-    auto opened = openOutput(next.source->format(), next.track, *m_backend);
-    if (!opened) {
-        return fail(opened.error());
-    }
-    {
-        const std::lock_guard lock(m_stateMutex);
-        m_marks.clear();
-        m_renderedFrames.store(0, std::memory_order_relaxed);
-    }
-    m_writtenFrames = 0;
-    m_gainSettledAt = 0;
-
-    // 4. 新裝置先送一段靜音，再接下一首；先填滿緩衝才啟動
-    writeSilence(kSwitchSilenceMs);
-    auto begun = beginTrack(std::move(next));
-    if (!begun) {
-        return fail(begun.error());
-    }
-    bool more = true;
-    while (more && !m_reopenPending && hasRoomForChunk()) {
-        more = produceChunk();
-    }
-    m_switching.store(false, std::memory_order_release);
-    auto started = m_backend->start(*this);
-    if (!started) {
-        return fail(started.error());
-    }
-    return more;
-}
-
-bool PlaybackEngine::writeSilence(int milliseconds) {
-    // PCM 的數位靜音是 0；DSD 的靜音位元組是 0x69，交給包裝器轉成它的靜音封包（例：DoP）
-    const qint64 total = framesPerSecond(m_status.sourceFormat) * milliseconds / 1000;
-    std::memset(m_readBuffer.data(), m_activeDsdSink ? 0x69 : 0, m_readBuffer.size());
-    for (qint64 done = 0; done < total;) {
-        // 緩衝還有這首的資料時（換格式排空前）等裝置送出空間
-        while (!hasRoomForChunk()) {
-            if (m_stopDecoding.load(std::memory_order_acquire)) {
-                return false;
-            }
-            std::this_thread::sleep_for(kFullWait);
-        }
-        const qint64 frames = std::min(kChunkFrames, total - done);
-        if (m_activeDsdSink) {
-            const qint64 out =
-                m_activeDsdSink->convert(m_readBuffer.data(), frames, m_dsdBuffer.data());
-            writeToRing(m_dsdBuffer.data(), out);
-        } else {
-            writeToRing(m_readBuffer.data(), frames);
-        }
-        done += frames;
-    }
-    return true;
-}
-
-void PlaybackEngine::prepareSilence() {
-    // 解碼執行緒、音訊執行緒沒在跑：可以配置。DSD 轉一個區塊的靜音碼（整數個 DSD 樣本框，
-    // 不記狀態的包裝器轉出的封包會依序重複，例：DoP 的標記 0x05、0xFA）
-    m_silence.clear();
-    m_silenceFrames = 0;
-    m_ringFramesOut = 0;
-    m_silencePhase = 0;
-    if (!m_activeDsdSink) {
-        return;
-    }
-    std::memset(m_readBuffer.data(), 0x69, m_readBuffer.size());
-    const qint64 frames =
-        m_activeDsdSink->convert(m_readBuffer.data(), kChunkFrames, m_dsdBuffer.data());
-    m_silence.assign(m_dsdBuffer.begin(), m_dsdBuffer.begin() + frames * m_outputFrameBytes);
-    m_silenceFrames = frames;
-}
-
-void PlaybackEngine::padSilence(std::byte* dest, std::size_t bytes) noexcept {
-    // 即時路徑：只複製開裝置時準備好的靜音，不配置
-    if (m_silenceFrames == 0) {
-        std::memset(dest, 0, bytes);
-        return;
-    }
-    const auto frameBytes = static_cast<std::size_t>(m_outputFrameBytes);
-    while (bytes > 0) {
-        const std::size_t room =
-            static_cast<std::size_t>(m_silenceFrames - m_silencePhase) * frameBytes;
-        const std::size_t n = std::min(bytes, room);
-        std::memcpy(dest, m_silence.data() + m_silencePhase * m_outputFrameBytes, n);
-        dest += n;
-        bytes -= n;
-        m_silencePhase = (m_silencePhase + static_cast<qint64>(n / frameBytes)) % m_silenceFrames;
-    }
-}
-
-Result<bool> PlaybackEngine::checkDsdPath(const IOutputBackend& backend) {
-    // 不改變位元流的包裝器（DoP、原生 DSD）要位元完美的路徑：經混音器（共享模式）DoP 封包
-    // 會變成噪音，所以不開裝置、不送出，由上層跳過這首（模組還沒把包裝器換成轉 PCM 時）
-    const QString change = backend.signalChange();
-    if (change.isEmpty() || !m_dsdSink || !m_dsdSink->reason().isEmpty()) {
-        return true;
-    }
-    m_dsdPathRejected = true;
-    return Error{QCoreApplication::translate("PlaybackEngine",
-                                             "%1會改動 DSD 位元流，請把 DSD 輸出改成「轉 PCM」")
-                     .arg(change),
-                 0, QStringLiteral("PlaybackEngine::play")};
 }
 
 } // namespace auralis::core

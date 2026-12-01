@@ -3,6 +3,8 @@ import QtQuick.Templates as T
 
 // 進度與音量（介面規範 §3）：1px lineStrong 軌道；variant progress 的已播段是 3px amber（正在播放的訊號），
 // volume 的已調段是 3px ink。把手是小方塊（只有直角與正圓，正圓保留給播放鍵等）。
+// centered（等化器的增益與前級增益）：已調段從 0 的位置往把手畫 3px ink，0 的位置畫一條 1px lineStrong 短刻度；
+// 0 在範圍端點時（例：前級增益 −30 至 0）刻度畫在那一端。例：Slider { variant: "centered"; from: -15; to: 15; keyStep: 0.5 }
 // 左右鍵微調（stepSize 或 keyStep）；label 是 Accessible.name。
 T.Slider {
     id: control
@@ -26,6 +28,12 @@ T.Slider {
     }
 
     readonly property int thickness: 3 * Theme.hairline
+    // centered：0 在軌道上的位置（0–1，已含左右鏡像）；0 不在範圍內時夾到最近的一端
+    readonly property real originPosition: {
+        const span = to - from
+        const p = span === 0 ? 0 : Math.max(0, Math.min(1, (0 - from) / span))
+        return mirrored ? 1 - p : p
+    }
 
     implicitWidth: Theme.sidebarWidth
     implicitHeight: Theme.hitMin
@@ -47,11 +55,25 @@ T.Slider {
             color: control.enabled ? Theme.lineStrong : Theme.line
         }
         Rectangle {
+            objectName: "filled"
+            readonly property bool centered: control.variant === "centered"
             anchors.verticalCenter: parent.verticalCenter
-            width: control.visualPosition * parent.width
+            x: centered ? Math.min(control.originPosition, control.visualPosition) * parent.width : 0
+            width: (centered ? Math.abs(control.visualPosition - control.originPosition) : control.visualPosition)
+                   * parent.width
             height: control.thickness
             color: !control.enabled ? Theme.inkFaint
                    : control.variant === "progress" ? Theme.amber : Theme.ink
+        }
+        // 畫在已調段之後（上面），已調段蓋到 0 的位置時刻度仍看得到
+        Rectangle {
+            objectName: "zeroTick"
+            visible: control.variant === "centered"
+            anchors.verticalCenter: parent.verticalCenter
+            x: Math.min(control.originPosition * parent.width, parent.width - width)
+            width: Theme.hairline
+            height: Theme.space2
+            color: control.enabled ? Theme.lineStrong : Theme.line
         }
     }
 

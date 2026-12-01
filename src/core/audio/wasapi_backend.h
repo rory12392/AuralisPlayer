@@ -4,6 +4,7 @@
 #include "audio/wasapi_endpoints.h"
 
 #include <auralis/audio_output.h>
+#include <auralis/rate_converter.h>
 
 #include <QStringList>
 
@@ -25,7 +26,7 @@ enum class WasapiMode {
 /// 由 playbackError() 交給上層（AC-02-4）。
 /// 執行緒：IOutputBackend 的規則；open() 每次都重新向 AudioEndpoints 取裝置，
 /// 所以裝置拔掉再接回後，下一次 open() 就能用。
-class WasapiBackend final : public IOutputBackend {
+class WasapiBackend final : public IOutputBackend, public DeviceCapsSource {
 public:
     WasapiBackend(WasapiMode mode, std::shared_ptr<AudioEndpoints> endpoints, QString deviceId);
     ~WasapiBackend() override;
@@ -40,6 +41,9 @@ public:
     OutputErrorKind lastErrorKind() const noexcept override { return m_lastErrorKind; }
     std::optional<OutputError> playbackError() const override;
     QString signalChange() const override;
+    /// 取樣率轉換器用的裝置能力：獨占模式下以 IsFormatSupported 問常見的 PCM 取樣率
+    /// （不初始化、不發聲）；共享模式經 Windows 混音器，回傳空的（不轉換）。
+    DeviceCaps deviceCaps(quint16 channels) override;
 
     /// 音訊執行緒是否登記了 MMCSS（測試用）。
     bool mmcssRegistered() const noexcept { return m_thread.mmcssRegistered(); }

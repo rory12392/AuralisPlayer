@@ -4,7 +4,7 @@
     "type": "output",
     "version": "@PROJECT_VERSION@",
     "appVersion": { "min": "@PROJECT_VERSION@", "max": "@PROJECT_VERSION@" },
-    "abi": 1,
+    "abi": 2,
     "dll": "AuralisAsio.dll",
     "license": "GPL-3.0-only",
     "url": "https://github.com/rory12392/AuralisPlayer",

@@ -71,7 +71,10 @@ QString pendingText(Pending pending) {
 }
 
 QString typeText(const QString& type) {
-    return type == QLatin1String("output") ? PluginsController::tr("輸出") : type;
+    if (type == QLatin1String("output")) {
+        return PluginsController::tr("輸出");
+    }
+    return type == QLatin1String("dsp") ? PluginsController::tr("處理器") : type;
 }
 
 /// ASIO 外掛那一列的狀態句（未安裝／已安裝（版本）／版本不符／檔案不符或損毀（原因））。

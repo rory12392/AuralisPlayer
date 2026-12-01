@@ -1,0 +1,115 @@
+AuralisPlayer upsampler plugin - Third-Party Notices
+====================================================
+
+This file covers the AuralisPlayer upsampler plugin (plugins\AuralisUpsampler\
+in the AuralisPlayer program packages).
+
+
+1. Distribution terms of this plugin
+------------------------------------
+
+The plugin folder contains:
+  - AuralisUpsampler.dll and plugin.json: the AuralisPlayer upsampler
+    plugin, licensed under the GNU General Public License, version 3 only
+    (GPL-3.0-only, full text in the program's LICENSE).
+  - soxr.dll: the SoX Resampler library (libsoxr) 0.1.3, licensed under the
+    GNU Lesser General Public License, version 2.1 or (at your option) any
+    later version. See section 3.1.
+  - licenses\soxr.txt: the libsoxr licence notice (LICENCE, unmodified).
+  - licenses\LGPL-2.1.txt: the full text of the GNU Lesser General Public
+    License, version 2.1.
+
+AuralisUpsampler.dll uses libsoxr only through the separate shared library
+soxr.dll, loaded at run time from this folder. You may replace soxr.dll with
+a modified, interface-compatible build of libsoxr 0.1.3. Note that the
+AuralisPlayer main program checks the SHA-256 of AuralisUpsampler.dll (not of
+soxr.dll) before loading the plugin.
+
+The plugin works only with the AuralisPlayer version it was built with. It
+uses the Microsoft Visual C++ runtime DLLs required by the main program;
+those are not part of this plugin. Their notices are in the main program's
+THIRD-PARTY-NOTICES.txt.
+
+Corresponding Source. The Corresponding Source of this plugin consists of:
+  a) the AuralisPlayer source code at the exact commit the package was
+     built from, including the build and packaging scripts
+     (CMakeLists.txt, CMakePresets.json, vcpkg.json with its
+     builtin-baseline and the cmake/ folder);
+  b) the libsoxr 0.1.3 source archive listed in section 3.1, together with
+     the vcpkg port files (portfile and patches) used to build soxr.dll.
+It is offered as attachments on the Release page of
+  https://github.com/rory12392/AuralisPlayer/releases
+next to the download of the program package. The Release page names the
+commit the package was built from. The publisher keeps these source
+archives available for as long as the package is offered for download; the
+upstream links in section 3 are for reference only.
+
+
+2. AuralisPlayer
+----------------
+
+Copyright (c) 2026 rory12392
+License: GNU General Public License, version 3 only (GPL-3.0-only, LICENSE)
+
+
+3. Third-party components
+-------------------------
+
+3.1 libsoxr (SoX Resampler library) 0.1.3
+    Archive used: soxr-0.1.3-Source.tar.xz
+      (https://sourceforge.net/projects/soxr/files/soxr-0.1.3-Source.tar.xz),
+      with the patches of the vcpkg port "soxr" 0.1.3#9
+      (001_initialize-resampler.patch, 002_disable_warning.patch,
+      003_detect_arm.patch, 004_install-pkgconfig-windows.patch):
+      https://github.com/microsoft/vcpkg/tree/f4c425bd7750eea5f9b59d7df2b818d3298a5e58/ports/soxr
+    Copyright (c) 2007-18 robs@users.sourceforge.net
+    License: GNU Lesser General Public License, version 2.1 or later
+    (licenses\soxr.txt, licenses\LGPL-2.1.txt).
+
+    soxr.dll is built with the following code, which carries its own terms:
+
+    PFFFT (src/pffft.c in the libsoxr archive)
+      Copyright (c) 2013 Julien Pommier ( pommier@modartt.com )
+      Based on original fortran 77 code from FFTPACKv4 from NETLIB
+      (http://www.netlib.org/fftpack), authored by Dr Paul Swarztrauber
+      of NCAR, in 1985.
+
+      FFTPACK license:
+      Copyright (c) 2004 the University Corporation for Atmospheric
+      Research ("UCAR"). All rights reserved. Developed by NCAR's
+      Computational and Information Systems Laboratory, UCAR,
+      www.cisl.ucar.edu.
+
+      Redistribution and use of the Software in source and binary forms,
+      with or without modification, is permitted provided that the
+      following conditions are met:
+
+      - Neither the names of NCAR's Computational and Information Systems
+      Laboratory, the University Corporation for Atmospheric Research,
+      nor the names of its sponsors or contributors may be used to
+      endorse or promote products derived from this Software without
+      specific prior written permission.
+
+      - Redistributions of source code must retain the above copyright
+      notices, this list of conditions, and the disclaimer below.
+
+      - Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions, and the disclaimer below in the
+      documentation and/or other materials provided with the
+      distribution.
+
+      THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+      EXPRESS OR IMPLIED, INCLUDING, BUT NOT LIMITED TO THE WARRANTIES OF
+      MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+      NONINFRINGEMENT. IN NO EVENT SHALL THE CONTRIBUTORS OR COPYRIGHT
+      HOLDERS BE LIABLE FOR ANY CLAIM, INDIRECT, INCIDENTAL, SPECIAL,
+      EXEMPLARY, OR CONSEQUENTIAL DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+      ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+      CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS WITH THE
+      SOFTWARE.
+
+    Ooura FFT (src/fft4g.c in the libsoxr archive)
+      Copyright Takuya OOURA, 1996-2001.
+      "You may use, copy, modify and distribute this code for any purpose
+      (include commercial use) and without fee."
+      Package home: http://www.kurims.kyoto-u.ac.jp/~ooura/fft.html

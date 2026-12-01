@@ -6,6 +6,7 @@
 #include "dop_sink.h"
 
 #include <auralis/audio_output.h>
+#include <auralis/rate_converter.h>
 
 #include <array>
 #include <atomic>
@@ -29,8 +30,10 @@ using AsioNotice = std::function<void(const QString&)>;
 /// 驅動不接受就提示「此驅動不支援原生 DSD，已改用 DoP」，並在同一個驅動上改送 DoP（AC-04-2）。
 /// open() 回傳的裝置格式分得出兩者：原生是 DSD 格式，DoP 是 PCM（DSD ÷ 16、24 位元）。
 /// ASIO 回呼沒有使用者指標，一個行程同時只能有一個開啟中的 ASIO 後端（第二個 open 回傳錯誤）。
-/// 執行緒：IOutputBackend 的規則。
-class AsioBackend final : public IOutputBackend {
+/// 裝置能力（DeviceCapsSource，T-143）只回報這次 open 時已初始化的驅動：沒開啟時回空的（不知道），
+/// 不為了問能力另外載入驅動或 init（Holo 驅動後開的會接手，正在播的程式會被擠掉）。
+/// 執行緒：IOutputBackend 的規則（deviceCaps 和 open、close 同一條非即時執行緒）。
+class AsioBackend final : public IOutputBackend, public DeviceCapsSource {
 public:
     /// window：給驅動 init 的視窗（主視窗 HWND；0 時用桌面視窗）。
     AsioBackend(std::shared_ptr<AsioDrivers> drivers, AsioDriverEntry driver, quintptr window,
@@ -46,6 +49,8 @@ public:
     void close() noexcept override;
     OutputErrorKind lastErrorKind() const noexcept override { return m_lastErrorKind; }
     std::optional<OutputError> playbackError() const override;
+    /// 開啟中的驅動接受的 PCM 取樣率（44.1–768 kHz）與樣本格式的位元數；聲道數不影響 ASIO 的結果。
+    DeviceCaps deviceCaps(quint16 channels) override;
 
     /// 以下由驅動的回呼轉進來（驅動的執行緒）。即時路徑：不配置、不加鎖、不 I/O、不呼叫 Qt。
     void onBufferSwitch(long index) noexcept;
@@ -57,6 +62,8 @@ public:
 
 private:
     Result<AudioFormat> openDriver(const AudioFormat& requested);
+    /// open 時（驅動已 init、還是 PCM 狀態）問一次驅動的能力，記在 m_caps。
+    void readCaps();
     /// 切原生 DSD 並設 DSD 位元率、確認聲道格式是 DSDInt8MSB1；任一步失敗就切回 PCM 回傳 false。
     bool tryNativeDsd(quint32 dsdRate, long channels);
     /// 半緩衝的靜音：PCM 是 0，原生 DSD 是靜音碼 0x69，DoP 是 0x69 包成的 DoP 封包（AC-04-6）。
@@ -79,6 +86,8 @@ private:
     bool m_running = false;
     /// 驅動被切到 DSD：釋放前切回 PCM，留給下一首（或下一個程式）的是 PCM 狀態。
     bool m_ioFormatDsd = false;
+    /// 這次 open 的驅動的能力；releaseDriver 清掉。
+    DeviceCaps m_caps;
 
     // 以下在 open() 設定，播放中不變（回呼只讀）
     /// 交給 deinterleaveToAsio 的 PCM 格式（DoP 退路時是 DoP 的格式）；原生 DSD 時是 DSD 格式。

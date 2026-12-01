@@ -76,6 +76,77 @@ Flow {
 
     Panel {
         width: section.columnWidth
+        title: "NumberField"
+        Column {
+            width: parent.width
+            spacing: Theme.space4
+            Row {
+                spacing: Theme.space6
+                Column {
+                    spacing: Theme.space1
+                    Text { text: qsTr("頻率"); font: Theme.label; color: Theme.inkMuted }
+                    NumberField {
+                        id: demoFrequency
+                        width: Theme.space24 + Theme.space2
+                        label: qsTr("第 1 段頻率")
+                        unit: "Hz"
+                        from: 20; to: 20000; grouping: true
+                        step: Math.pow(2, 1 / 12); logStep: true
+                        value: 1000
+                        onCommitted: v => demoFrequency.value = v
+                    }
+                }
+                Column {
+                    spacing: Theme.space1
+                    Text { text: qsTr("Q"); font: Theme.label; color: Theme.inkMuted }
+                    NumberField {
+                        id: demoQ
+                        width: Theme.space12 + Theme.space2
+                        label: qsTr("第 1 段 Q")
+                        from: 0.1; to: 10; decimals: 2; step: 0.1
+                        value: 0.7
+                        onCommitted: v => demoQ.value = v
+                    }
+                }
+                Column {
+                    spacing: Theme.space1
+                    Text { text: qsTr("頻率"); font: Theme.label; color: Theme.inkMuted }
+                    NumberField {
+                        width: Theme.space24 + Theme.space2
+                        label: qsTr("第 2 段頻率")
+                        unit: "Hz"
+                        from: 20; to: 20000; grouping: true
+                        value: 25000
+                        invalid: true
+                        errorText: errorLine.text
+                    }
+                }
+                Column {
+                    spacing: Theme.space1
+                    Text { text: qsTr("頻率"); font: Theme.label; color: Theme.inkFaint }
+                    NumberField {
+                        width: Theme.space24 + Theme.space2
+                        label: qsTr("第 3 段頻率")
+                        unit: "Hz"
+                        from: 20; to: 20000; grouping: true
+                        value: 250
+                        enabled: false
+                    }
+                }
+            }
+            Text {
+                id: errorLine
+                width: parent.width
+                text: qsTr("頻率要在 20–20,000 Hz 之間。")
+                font: Theme.small
+                color: Theme.signal
+                wrapMode: Text.Wrap
+            }
+        }
+    }
+
+    Panel {
+        width: section.columnWidth
         title: "SearchField"
         Column {
             width: parent.width
@@ -152,6 +223,31 @@ Flow {
             Slider { width: parent.width; label: qsTr("進度"); variant: "progress"; value: 0.42 }
             Slider { width: parent.width / 2; label: qsTr("音量"); value: 0.85; stepSize: 0.01 }
             Slider { width: parent.width / 2; label: qsTr("音量"); value: 1; enabled: false }
+        }
+    }
+
+    Panel {
+        width: section.columnWidth
+        title: "Slider centered"
+        Column {
+            width: parent.width
+            spacing: Theme.space3
+            Slider {
+                width: parent.width; label: qsTr("第 1 段增益"); variant: "centered"
+                from: -15; to: 15; keyStep: 0.5; value: 6.5
+            }
+            Slider {
+                width: parent.width; label: qsTr("第 2 段增益"); variant: "centered"
+                from: -15; to: 15; keyStep: 0.5; value: -4
+            }
+            Slider {
+                width: parent.width; label: qsTr("前級增益"); variant: "centered"
+                from: -30; to: 0; keyStep: 0.5; value: -6
+            }
+            Slider {
+                width: parent.width; label: qsTr("第 3 段增益"); variant: "centered"
+                from: -15; to: 15; value: 3; enabled: false
+            }
         }
     }
 

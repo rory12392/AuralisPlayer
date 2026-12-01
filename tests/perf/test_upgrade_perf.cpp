@@ -61,7 +61,8 @@ TEST_CASE("AC-10-5：v1.0 資料庫升級（SQL）在 1 秒內，補值時間另
         LibraryWriter writer(*db);
         const QList<LibraryRoot> roots{{writer.ensureRoot(root), root}};
         REQUIRE(scanLibrary(*db, roots, {}).added > 0);
-        REQUIRE(db->executeScript(QStringLiteral("DROP INDEX tracks_added_at;"
+        REQUIRE(db->executeScript(QStringLiteral("DROP TABLE eq_presets;"
+                                                 "DROP INDEX tracks_added_at;"
                                                  "ALTER TABLE tracks DROP COLUMN meta_backfill;"
                                                  "ALTER TABLE tracks DROP COLUMN added_at;"
                                                  "ALTER TABLE tracks DROP COLUMN bitrate;"

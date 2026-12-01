@@ -162,6 +162,8 @@ Result<AudioFormat> AsioBackend::openDriver(const AudioFormat& requested) {
                                .arg(requested.channels),
                            "IASIO::getChannels");
     }
+    // 能力趁驅動還是 PCM 狀態時問（切原生 DSD 後取樣率的意義不同）
+    readCaps();
     // 單聲道送到前兩個輸出聲道，不然只有左邊有聲音
     const long used = requested.channels == 1 ? std::min(outputs, 2L) : requested.channels;
     // DSD：先試原生 DSD（AC-04-4）；驅動不接受就在同一個驅動上改送 DoP（AC-04-2），
@@ -276,7 +278,10 @@ Result<AudioFormat> AsioBackend::openDriver(const AudioFormat& requested) {
     return device;
 }
 
+// readCaps、deviceCaps（裝置能力，T-143）在 asio_caps.cpp
+
 void AsioBackend::releaseDriver() noexcept {
+    m_caps = {};
     if (m_driver != nullptr) {
         if (m_running) {
             m_driver->stop();

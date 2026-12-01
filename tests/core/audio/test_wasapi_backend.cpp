@@ -239,3 +239,15 @@ TEST_CASE("獨占：浮點來源在不收浮點的裝置上轉成 32 位元整�
     CHECK(out[4] == 0);
     CHECK(out[5] == 536870912);
 }
+
+TEST_CASE("AC-20-1：獨占的裝置能力：最大位元數取每個取樣率都收的（高取樣率只收 24 位元時是 24）") {
+    Rig rig;
+    rig.device->supports = supportsOnly(
+        {{44100, 32, 32}, {48000, 32, 32}, {88200, 32, 24}, {96000, 32, 24}, {176400, 24, 24}});
+    const auralis::DeviceCaps caps = rig.backend.deviceCaps(2);
+    CHECK(caps.rates == QList<quint32>{44100, 48000, 88200, 96000, 176400});
+    CHECK(caps.maxBits == 24);
+    // 每個取樣率都收 32 位元時是 32
+    rig.device->supports = supportsOnly({{44100, 32, 32}, {88200, 32, 32}});
+    CHECK(rig.backend.deviceCaps(2).maxBits == 32);
+}

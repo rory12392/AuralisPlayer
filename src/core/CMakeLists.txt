@@ -41,12 +41,18 @@ add_library(auralis_core STATIC
     audio/output_registry_impl.h
     audio/playback_engine.cpp
     audio/playback_engine.h
+    audio/playback_engine_convert.cpp
+    audio/playback_engine_fade.cpp
+    audio/playback_engine_output.cpp
+    audio/playback_engine_redo.cpp
+    audio/playback_engine_switch.cpp
     audio/playback_engine_tracks.cpp
     audio/playback_engine_volume.cpp
     audio/processor_chain_impl.cpp
     audio/processor_chain_impl.h
     audio/realtime_thread.cpp
     audio/realtime_thread.h
+    audio/render_fade.h
     audio/ring_buffer.h
     audio/sample_convert.cpp
     audio/sample_convert.h
@@ -124,6 +130,8 @@ add_library(auralis_core STATIC
     plugins/plugin_loader.h
     plugins/plugin_manager.cpp
     plugins/plugin_manager.h
+    plugins/plugin_manager_keys.h
+    plugins/plugin_manager_manage.cpp
     plugins/plugin_manifest.cpp
     plugins/plugin_manifest.h
     plugins/plugin_registry_impl.h
@@ -161,6 +169,8 @@ find_package(unofficial-sqlite3 CONFIG REQUIRED)
 target_include_directories(auralis_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(auralis_core PUBLIC auralis::core_api Qt6::Core
     PRIVATE unofficial::sqlite3::sqlite3)
+# 外掛載入（plugins/）照外掛 SDK 的 C 契約（ABI 2）；<auralis/plugin_entry.h> 引用 SDK 的標頭
+target_link_libraries(auralis_core PUBLIC auralis::plugin_sdk)
 # TagLib（LGPL 2.1／MPL 1.1 二選一，DLL 隨程式發佈）：只有核心的掃描讀標籤
 find_package(TagLib CONFIG REQUIRED)
 target_link_libraries(auralis_core PRIVATE TagLib::tag)

@@ -59,6 +59,17 @@ add_executable(auralis_core_tests
     core/audio/test_gapless_lossy.cpp
     core/audio/test_output_registry.cpp
     core/audio/test_processor_chain.cpp
+    core/audio/test_processor_order.cpp
+    core/audio/test_processor_redo.cpp
+    core/audio/fake_rate_converter.h
+    core/audio/test_rate_converter.cpp
+    core/audio/test_rate_converter_dsd.cpp
+    # 開了裝置才知道能力的後端（ASIO）：開啟後以升頻格式重開一次（T-143）
+    core/audio/test_rate_converter_caps.cpp
+    # M-08 審查修正：換格式空窗、接續、轉換器錯誤、跳轉時的處理器歷史
+    core/audio/test_rate_converter_errors.cpp
+    core/audio/test_rate_converter_switch.cpp
+    core/audio/test_seek_processors.cpp
     core/audio/test_realtime_rules.cpp
     core/audio/test_ring_buffer.cpp
     core/audio/test_seek_accuracy.cpp
@@ -87,7 +98,10 @@ add_executable(auralis_core_tests
     core/library/test_library_service.cpp
     core/library/test_library_watcher.cpp
     core/library/test_meta_backfill.cpp
+    core/library/migration_test_helpers.h
     core/library/test_migrations.cpp
+    core/library/test_migrations_upgrade.cpp
+    core/library/test_module_database_dsp.cpp
     core/library/test_open_paths.cpp
     core/library/test_scan_links.cpp
     core/library/test_tag_reader.cpp
@@ -99,6 +113,9 @@ add_executable(auralis_core_tests
     core/playback/test_playback_cue.cpp
     core/playback/test_playback_queue.cpp
     core/playback/test_playback_service.cpp
+    core/playback/test_processor_redo_service.cpp
+    core/playback/test_rate_converter_service.cpp
+    core/playback/test_restart_fade.cpp
     core/playback/test_stop_release.cpp
     core/playback/test_volume_service.cpp
     # 外掛管理（T-103）：用下面建的假外掛 DLL
@@ -106,6 +123,8 @@ add_executable(auralis_core_tests
     core/plugins/test_plugin_builtin.cpp
     core/plugins/test_plugin_loading.cpp
     core/plugins/test_plugin_manage.cpp
+    # 外掛 SDK（ABI 2 的 C 契約）的結構版面（T-127）
+    core/plugins/test_plugin_sdk.cpp
     # 主程式的長時間播放欠載檢查（--soak）：判定與 JSON 在核心測試裡直接測
     ${PROJECT_SOURCE_DIR}/src/app/soak.cpp
     utf8.manifest
@@ -130,18 +149,30 @@ target_link_libraries(auralis_core_tests PRIVATE auralis::ebur128)
 if(TARGET auralis::asiosdk)
     target_link_libraries(auralis_core_tests PRIVATE auralis::asiosdk)
 endif()
-# 假外掛 DLL（T-103）：同一份原始碼建成四種行為（正常、丟例外、回傳空值、ABI 不同），只用 C 介面
+target_link_libraries(auralis_core_tests PRIVATE auralis::plugin_sdk)
+# 假外掛 DLL（T-103；T-136 改 ABI 2）：同一份原始碼建成幾種行為（各模式見 fake_plugin.cpp），
+# 只用外掛 SDK 的 C 介面。OUT 的測試也用（外掛轉接層）
 set(fake_plugin_dir "${CMAKE_CURRENT_BINARY_DIR}/fake_plugins")
-foreach(mode ok throw null abi)
+foreach(mode ok throw null error abi abi1 small smallapi fnfail dsp)
     add_library(auralis_fake_plugin_${mode} SHARED core/plugins/fake_plugin.cpp)
-    target_include_directories(auralis_fake_plugin_${mode} PRIVATE ${PROJECT_SOURCE_DIR}/src/core/api)
+    target_link_libraries(auralis_fake_plugin_${mode} PRIVATE auralis::plugin_sdk)
+    set(fake_abi1 0)
+    if(mode STREQUAL "abi1")
+        set(fake_abi1 1)
+    endif()
     target_compile_definitions(auralis_fake_plugin_${mode} PRIVATE
-        FAKE_PLUGIN_MODE="${mode}" FAKE_PLUGIN_ID="fake-${mode}")
+        FAKE_PLUGIN_MODE="${mode}" FAKE_PLUGIN_ID="fake-${mode}" FAKE_PLUGIN_ABI1=${fake_abi1})
     set_target_properties(auralis_fake_plugin_${mode} PROPERTIES
         OUTPUT_NAME fake_plugin_${mode} RUNTIME_OUTPUT_DIRECTORY "${fake_plugin_dir}")
     add_dependencies(auralis_core_tests auralis_fake_plugin_${mode})
 endforeach()
 target_compile_definitions(auralis_core_tests PRIVATE AURALIS_FAKE_PLUGINS="${fake_plugin_dir}")
+# 外掛 SDK 的標頭要能用純 C 編譯（T-127）：只用 C 寫的外掛填得出能力表，結束碼 0 才算通過
+enable_language(C)
+add_executable(auralis_sdk_c_check core/plugins/sdk_c_check.c)
+target_link_libraries(auralis_sdk_c_check PRIVATE auralis::plugin_sdk)
+add_test(NAME core.plugin_sdk_c COMMAND auralis_sdk_c_check)
+set_tests_properties(core.plugin_sdk_c PROPERTIES LABELS core)
 catch_discover_tests(auralis_core_tests
     DISCOVERY_MODE PRE_TEST
     DL_PATHS "${AURALIS_QT_BIN}"
@@ -377,13 +408,14 @@ target_link_libraries(auralis_boundary_tests PRIVATE auralis_core Catch2::Catch2
 target_compile_definitions(auralis_boundary_tests PRIVATE AURALIS_TEST_TMP="${AURALIS_TEST_TMP}")
 auralis_link_modules(auralis_boundary_tests)
 target_link_libraries(auralis_boundary_tests PRIVATE auralis_mod_playlists_qml
-    auralis_mod_lyrics_qml auralis_mod_hires_output_qml)
+    auralis_mod_lyrics_qml auralis_mod_hires_output_qml auralis_mod_dsp_qml)
 target_include_directories(auralis_boundary_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/src/core
     ${PROJECT_SOURCE_DIR}/src/modules/playlists
     ${PROJECT_SOURCE_DIR}/src/modules/lyrics
     ${PROJECT_SOURCE_DIR}/src/modules/hires_output
-    ${PROJECT_SOURCE_DIR}/src/modules/smtc)
+    ${PROJECT_SOURCE_DIR}/src/modules/smtc
+    ${PROJECT_SOURCE_DIR}/src/modules/dsp)
 # Catch2 測試的 PATH 由 DL_PATHS 帶入；其他設定編進程式（PROPERTIES 不能傳含分號的清單）
 catch_discover_tests(auralis_boundary_tests
     DISCOVERY_MODE PRE_TEST
@@ -450,6 +482,66 @@ add_test(NAME boundary.bundled_asio_package_check
             ${PROJECT_SOURCE_DIR}/cmake/AuralisNoAsioCheck.cmake "${AURALIS_TEST_TMP}/bundled-asio")
 set(asio_boundary_tests boundary.no_asio_sdk_links boundary.no_asio_sdk_strings
     boundary.bundled_asio_package_check)
+# libsoxr 只連進官方升頻外掛（T-130）：同一批目標的連結清單沒有 soxr，升頻外掛當對照組
+set(soxr_links_content "")
+foreach(target IN LISTS asio_check_targets)
+    string(APPEND soxr_links_content "${target}|$<TARGET_PROPERTY:${target},LINK_LIBRARIES>\n")
+endforeach()
+string(APPEND soxr_links_content
+    "CONTROL auralis_plugin_upsampler|$<TARGET_PROPERTY:auralis_plugin_upsampler,LINK_LIBRARIES>\n")
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/soxr_links.txt" CONTENT "${soxr_links_content}")
+add_test(NAME boundary.no_soxr_links
+    COMMAND ${CMAKE_COMMAND} -DLINKS_FILE=${CMAKE_CURRENT_BINARY_DIR}/soxr_links.txt
+            -P ${boundary_dir}/check_soxr_links.cmake)
+list(APPEND asio_boundary_tests boundary.no_soxr_links)
+# 研究用外掛不進發佈物（T-131，AC-22-2）：發佈設定帶研究用外掛資料夾時設定失敗、plugin.json 的 id 不能和
+# 官方重複；打包後檢查擋得住非官方的外掛；repo 裡沒有指向研究用外掛資料夾的字串。
+# 建置設定帶這個資料夾時，另外確認每個研究用外掛和官方升頻外掛一起載入（AC-22-1）
+set(private_fixture_dir "${PROJECT_SOURCE_DIR}/tests/fixtures/private_plugins")
+set(private_guard_release -DAURALIS_DEV_BUILD=OFF "-DAURALIS_PRIVATE_PLUGINS_DIR=${private_fixture_dir}")
+set(private_guard_preset -DAURALIS_RELEASE_CONFIG=ON -DAURALIS_DEV_BUILD=ON
+    "-DAURALIS_PRIVATE_PLUGINS_DIR=${private_fixture_dir}")
+set(private_guard_dev -DAURALIS_DEV_BUILD=ON "-DAURALIS_PRIVATE_PLUGINS_DIR=${private_fixture_dir}")
+set(private_guard_release_without -DAURALIS_DEV_BUILD=OFF)
+foreach(case release preset dev release_without duplicate_id wrong_type wrong_abi valid)
+    add_test(NAME boundary.private_plugins_guard_${case}
+        COMMAND ${CMAKE_COMMAND} --fresh -S ${boundary_dir}/private_plugins_guard
+                -B ${CMAKE_CURRENT_BINARY_DIR}/private_plugins_guard/${case} -G ${CMAKE_GENERATOR}
+                -DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM} -DFIXTURE_CASE=${case} ${private_guard_${case}})
+    list(APPEND asio_boundary_tests boundary.private_plugins_guard_${case})
+endforeach()
+foreach(case release preset)
+    set_tests_properties(boundary.private_plugins_guard_${case} PROPERTIES
+        PASS_REGULAR_EXPRESSION "研究用外掛不能進發佈建置")
+endforeach()
+foreach(case dev release_without valid)
+    set_tests_properties(boundary.private_plugins_guard_${case} PROPERTIES
+        PASS_REGULAR_EXPRESSION "私人外掛守門通過")
+endforeach()
+set_tests_properties(boundary.private_plugins_guard_duplicate_id PROPERTIES
+    PASS_REGULAR_EXPRESSION "和官方外掛的 id 重複")
+set_tests_properties(boundary.private_plugins_guard_wrong_type PROPERTIES
+    PASS_REGULAR_EXPRESSION "類型只能是 dsp")
+set_tests_properties(boundary.private_plugins_guard_wrong_abi PROPERTIES
+    PASS_REGULAR_EXPRESSION "ABI 只能是 2")
+add_test(NAME boundary.private_plugins_package_check
+    COMMAND Python3::Interpreter ${boundary_dir}/check_private_plugins_package.py ${CMAKE_COMMAND}
+            ${PROJECT_SOURCE_DIR}/cmake/AuralisPrivatePluginsCheck.cmake "${AURALIS_TEST_TMP}/private-plugins-package")
+get_property(private_plugin_ids GLOBAL PROPERTY AURALIS_PRIVATE_PLUGIN_IDS)
+string(REPLACE ";" "," private_plugin_ids_arg "${private_plugin_ids}")
+add_test(NAME boundary.no_private_plugin_paths
+    COMMAND Python3::Interpreter ${boundary_dir}/check_private_plugin_paths.py --root ${PROJECT_SOURCE_DIR}
+            "--private-dir=${AURALIS_PRIVATE_PLUGINS_DIR}" "--ids=${private_plugin_ids_arg}")
+add_test(NAME boundary.no_private_plugin_paths_self_test
+    COMMAND Python3::Interpreter ${boundary_dir}/check_private_plugin_paths.py --self-test)
+list(APPEND asio_boundary_tests boundary.private_plugins_package_check boundary.no_private_plugin_paths
+    boundary.no_private_plugin_paths_self_test)
+if(private_plugin_ids)
+    add_test(NAME boundary.private_plugins_loaded
+        COMMAND Python3::Interpreter ${boundary_dir}/check_private_plugins_loaded.py $<TARGET_FILE:AuralisPlayer>
+                "${AURALIS_TEST_TMP}/self-check-private-plugins" "${private_plugin_ids_arg}")
+    list(APPEND asio_boundary_tests boundary.private_plugins_loaded)
+endif()
 if(TARGET auralis_plugin_asio)
     add_test(NAME boundary.asio_strings_control
         COMMAND ${CMAKE_COMMAND} -DSCAN_FILE=$<TARGET_FILE:auralis_plugin_asio> -DEXPECT=present
@@ -480,6 +572,12 @@ set(_auralis_timing_tests
     [=[AC-02-7：同格式接續的前後改音量，兩首之間不掉樣本、增益連續]=]
     [=[AC-02-7：改音量到送進裝置的延遲在 0.2 秒內（FLAC 經 FFmpeg 音源，不重開裝置）]=]
     [=[AC-04-5：soak 經 DSD 包裝器播 DSD64，和 PCM 交替，沒有欠載與不連續]=]
+    [=[AC-21-6：播放中改處理器設定，0.2 秒內送進裝置，接續處連續、不掉樣本、不重開裝置]=]
+    [=[AC-21-6：處理器作用中改音量，照舊收回緩衝重做，增益連續]=]
+    [=[AC-02-1：處理器都不作用時，播放中的重做要求不改變輸出（逐位元相同）]=]
+    [=[AC-21-6：處理器關掉的那一刻要求重做，從處理過的資料連續淡回直通，之後逐位元相同]=]
+    [=[AC-21-6：經轉換器的曲目，重做要求改成從目前位置重開；拖曳時兩次重開至少隔 0.25 秒]=]
+    [=[AC-20-3：從目前位置重開前先淡出再送靜音，切斷點不在有聲音的地方]=]
 )
 set(_auralis_known ${auralis_core_tests_TESTS} ${auralis_ui_tests_TESTS})
 foreach(_auralis_test IN LISTS _auralis_timing_tests)
@@ -495,6 +593,8 @@ endforeach()
 set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${CMAKE_CURRENT_BINARY_DIR}/ctest_serial_tests.cmake")
 # 多片專輯的 Disc 子資料夾分組（T-91）
 target_sources(auralis_core_tests PRIVATE core/library/test_disc_folders.cpp)
+# 官方升頻外掛（T-130）
+add_subdirectory(plugins/upsampler)
 # 每個模組的測試在 tests/modules/<模組>/CMakeLists.txt；新模組的測試資料夾自動加入
 file(GLOB _auralis_module_tests LIST_DIRECTORIES false
     "${CMAKE_CURRENT_SOURCE_DIR}/modules/*/CMakeLists.txt")

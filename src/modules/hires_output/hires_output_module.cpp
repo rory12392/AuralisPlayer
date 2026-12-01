@@ -55,12 +55,12 @@ public:
         // output 類型的外掛（T-103，第一個是 ASIO 外掛）：核心在模組啟動前載入完。
         // 有能收原生 DSD 的外掛時，DSD 輸出方式的「原生 DSD」才可選（沒有時停用，原因「需要 ASIO
         // 外掛」）
-        std::vector<IOutputPlugin*> outputPlugins;
+        std::vector<const AuralisOutputPluginApi*> outputPlugins;
         bool nativeDsd = false;
         for (const LoadedPlugin& plugin : host.plugins().loaded(PluginType::Output)) {
-            auto* output = static_cast<IOutputPlugin*>(plugin.api);
+            const auto* output = static_cast<const AuralisOutputPluginApi*>(plugin.api);
             outputPlugins.push_back(output);
-            nativeDsd = nativeDsd || output->nativeDsd();
+            nativeDsd = nativeDsd || pluginNativeDsd(*output);
         }
         // DSD 輸出方式（T-36）：依 OUT/dsdMode 與輸出路徑註冊包裝器（建立時還沒有播放），
         // 之後換方式或換輸出時由它換；設定頁與輸出面板的區塊經 QML 單例 DsdOutput 操作它
@@ -81,8 +81,10 @@ public:
         m_replayGain = std::make_unique<ReplayGainController>(host.settings(), host.playback(),
                                                               rgSettings, rgLog);
         ReplayGainController::setInstance(m_replayGain.get());
-        host.processors().add(std::make_shared<ReplayGainProcessorFactory>(
-            rgSettings, libraryLookup(host.database(), host.library()), rgLog));
+        host.processors().add(
+            std::make_shared<ReplayGainProcessorFactory>(
+                rgSettings, libraryLookup(host.database(), host.library()), rgLog),
+            100);
         host.ui().addSettingsSection(
             {QStringLiteral("replayGain"), QStringLiteral("ReplayGain"),
              QUrl(QStringLiteral("qrc:/qt/qml/Auralis/Out/ReplayGainSettingsSection.qml")), 20});
@@ -119,8 +121,12 @@ public:
         };
         // 外掛提供的輸出路徑。沒有安裝外掛時不註冊（輸出清單沒有 ASIO，AC-03-0）；
         // 有外掛但沒有安裝 ASIO 驅動時這個路徑沒有裝置，輸出清單也不出現 ASIO、不報錯（AC-03-1）
-        for (IOutputPlugin* output : outputPlugins) {
-            host.outputs().add(output->createFactory(host.platformWindow().hwnd(), notice));
+        // 外掛建立工廠回傳錯誤碼時只少這個輸出路徑（轉接層記日誌，AC-20-7），其他照常
+        for (const AuralisOutputPluginApi* output : outputPlugins) {
+            auto factory = createPluginFactory(*output, host.platformWindow().hwnd(), notice);
+            if (factory) {
+                host.outputs().add(std::move(factory).value());
+            }
         }
     }
     void stop() noexcept override {

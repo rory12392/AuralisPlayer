@@ -3,6 +3,10 @@
 if(TARGET auralis::asiosdk)
     add_subdirectory(asio)
 endif()
+# 官方升頻外掛（T-130，libsoxr）：每個建置設定都建
+add_subdirectory(upsampler)
+# 研究用外掛（T-131，US-22）：只有開發建置帶 AURALIS_PRIVATE_PLUGINS_DIR 時才有，跟官方外掛一樣加進雜湊清單
+auralis_add_private_plugins()
 
 # 主程式內建的官方外掛雜湊：先建外掛、算 SHA-256、產生 officialPlugins()（核心的外掛管理比對）。
 # 沒有建置任何外掛時清單是空的，任何外掛都會被拒絕（檔案不符）

@@ -1,0 +1,147 @@
+// dsp 外掛的取樣率轉換表 → 核心的 RateConverter（T-134，AC-20-0、AC-20-1）。
+// 只換介面：外掛的格式與錯誤碼原樣轉成核心的型別；唯一多做的是先濾掉高於使用者上限的裝置取樣率。
+#include "plugin_rate_converter.h"
+
+#include <utility>
+#include <vector>
+
+namespace auralis::mod::dsp {
+
+namespace {
+
+AuralisAudioFormat toC(const AudioFormat& format) {
+    AuralisAudioFormat c{};
+    c.structSize = sizeof(AuralisAudioFormat);
+    c.rate = format.rate;
+    c.bits = format.bits;
+    c.container = format.container;
+    c.channels = format.channels;
+    c.isFloat = format.isFloat ? 1 : 0;
+    c.dsdRate = format.dsdRate;
+    return c;
+}
+
+AudioFormat fromC(const AuralisAudioFormat& c) {
+    AudioFormat format;
+    format.rate = c.rate;
+    format.bits = c.bits;
+    format.container = c.container;
+    format.channels = c.channels;
+    format.isFloat = c.isFloat != 0;
+    format.dsdRate = c.dsdRate;
+    return format;
+}
+
+QString fromUtf8(const char* text) {
+    return text != nullptr ? QString::fromUtf8(text) : QString();
+}
+
+} // namespace
+
+QList<quint32> ratesUpTo(const QList<quint32>& rates, quint32 maxRate) {
+    QList<quint32> kept;
+    for (const quint32 rate : rates) {
+        if (rate <= maxRate) {
+            kept.append(rate);
+        }
+    }
+    return kept;
+}
+
+PluginRateConverter::PluginRateConverter(const AuralisRateConverterApi* api, QString name,
+                                         quint32 maxRate)
+    : m_api(api), m_name(std::move(name)), m_maxRate(maxRate) {}
+
+PluginRateConverter::~PluginRateConverter() {
+    release();
+}
+
+void PluginRateConverter::release() noexcept {
+    if (m_converter != nullptr) {
+        m_api->destroy(m_converter);
+        m_converter = nullptr;
+    }
+}
+
+std::optional<AudioFormat> PluginRateConverter::outputFormat(const AudioFormat& source,
+                                                             const DeviceCaps& caps) {
+    // 上限高於裝置能力時清單不變，外掛照裝置的最高同族取樣率（AC-20-1）
+    const QList<quint32> allowed = ratesUpTo(caps.rates, m_maxRate);
+    const std::vector<uint32_t> rates(allowed.begin(), allowed.end());
+    AuralisDeviceCaps cCaps{};
+    cCaps.structSize = sizeof(AuralisDeviceCaps);
+    cCaps.rates = rates.empty() ? nullptr : rates.data();
+    cCaps.rateCount = static_cast<uint32_t>(rates.size());
+    cCaps.maxBits = caps.maxBits;
+    const AuralisAudioFormat cSource = toC(source);
+    AuralisAudioFormat output{};
+    output.structSize = sizeof(AuralisAudioFormat);
+    // 不轉換（AURALIS_ERR_UNSUPPORTED）與其他錯誤都照原取樣率播
+    if (m_api->outputFormat(&cSource, &cCaps, &output) != AURALIS_OK) {
+        return std::nullopt;
+    }
+    return fromC(output);
+}
+
+Result<bool> PluginRateConverter::prepare(const AudioFormat& input, const AudioFormat& output) {
+    release();
+    m_prepareError.clear();
+    const AuralisAudioFormat cInput = toC(input);
+    const AuralisAudioFormat cOutput = toC(output);
+    AuralisRateConverter* created = nullptr;
+    const AuralisResult result = m_api->create(&cInput, &cOutput, &created);
+    if (result != AURALIS_OK || created == nullptr) {
+        // create 失敗時沒有物件可問，外掛的原因放在 lastError(NULL)
+        const QString reason = fromUtf8(m_api->lastError(nullptr));
+        m_prepareError =
+            reason.isEmpty()
+                ? QStringLiteral("外掛建立轉換器失敗（錯誤碼 %1）").arg(static_cast<int>(result))
+                : reason;
+        if (created != nullptr) {
+            m_api->destroy(created);
+        }
+        return Error{m_prepareError, 0, QStringLiteral("AuralisRateConverterApi::create")};
+    }
+    m_converter = created;
+    return true;
+}
+
+RateConvertResult PluginRateConverter::process(const double* in, qint64 inFrames, double* out,
+                                               qint64 outCapacity) noexcept {
+    if (m_converter == nullptr) {
+        return {0, 0, AURALIS_ERR_BAD_STATE};
+    }
+    AuralisProcessResult result{};
+    result.structSize = sizeof(AuralisProcessResult);
+    const AuralisResult code = m_api->process(m_converter, in, inFrames, out, outCapacity, &result);
+    return {result.consumed, result.produced, static_cast<int>(code)};
+}
+
+qint64 PluginRateConverter::latencyFrames() const noexcept {
+    return m_converter != nullptr ? m_api->latencyFrames(m_converter) : 0;
+}
+
+RateConvertResult PluginRateConverter::drain(double* out, qint64 outCapacity) noexcept {
+    if (m_converter == nullptr) {
+        return {0, 0, AURALIS_ERR_BAD_STATE};
+    }
+    AuralisProcessResult result{};
+    result.structSize = sizeof(AuralisProcessResult);
+    const AuralisResult code = m_api->drain(m_converter, out, outCapacity, &result);
+    return {result.consumed, result.produced, static_cast<int>(code)};
+}
+
+void PluginRateConverter::reset() noexcept {
+    if (m_converter != nullptr) {
+        m_api->reset(m_converter);
+    }
+}
+
+QString PluginRateConverter::lastError() const {
+    if (m_converter == nullptr) {
+        return m_prepareError;
+    }
+    return fromUtf8(m_api->lastError(m_converter));
+}
+
+} // namespace auralis::mod::dsp

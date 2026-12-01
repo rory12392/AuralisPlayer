@@ -1,7 +1,5 @@
 #include "audio/playback_engine.h"
 
-#include <QCoreApplication>
-
 #include <algorithm>
 #include <cstring>
 
@@ -9,29 +7,8 @@ namespace auralis::core {
 
 namespace {
 
-/// 環形緩衝的長度（秒）：要蓋過介面卡頓、掃描等造成的解碼延遲。
-constexpr int kBufferMilliseconds = 500;
 /// 目前曲目剩幾秒時預開下一首（開檔與解碼第一個區塊的時間要在緩衝播完前做完）。
 constexpr qint64 kPrefetchSeconds = 5;
-
-/// 處理器以外、輸出路徑本身改變訊號的原因（AC-02-3）：後端（共享模式）、DSD 包裝器（轉 PCM）、
-/// 裝置不收浮點時浮點來源被轉成整數（有損格式在獨占模式）。
-QStringList pathReasons(const PlaybackEngine::Status& status, const IOutputBackend& backend,
-                        const DsdSink* dsdSink) {
-    QStringList reasons;
-    if (const QString change = backend.signalChange(); !change.isEmpty()) {
-        reasons << change;
-    }
-    if (dsdSink != nullptr) {
-        if (const QString reason = dsdSink->reason(); !reason.isEmpty()) {
-            reasons << reason;
-        }
-    } else if (status.outputFormat.isFloat && !status.deviceFormat.isFloat) {
-        reasons << QCoreApplication::translate("PlaybackEngine", "浮點轉成 %1 bit 整數")
-                       .arg(status.deviceFormat.bits);
-    }
-    return reasons;
-}
 
 } // namespace
 
@@ -43,10 +20,6 @@ PlaybackEngine::PlaybackEngine(ProcessorChainImpl& processors) : m_chain(process
 
 PlaybackEngine::~PlaybackEngine() {
     stop();
-}
-
-void PlaybackEngine::setDsdSink(std::shared_ptr<DsdSink> sink) {
-    m_dsdSink = std::move(sink);
 }
 
 Result<PlaybackEngine::Status> PlaybackEngine::play(std::unique_ptr<IAudioSource> source,
@@ -62,6 +35,22 @@ Result<PlaybackEngine::Status> PlaybackEngine::play(EngineTrack track, IOutputBa
     if (!track.source) {
         return Error{QStringLiteral("沒有音源"), 0, QStringLiteral("PlaybackEngine::play")};
     }
+    // 轉換器在開始播放時取一次：之後鏈裡的設定改變，由上層比對世代、從目前位置重開
+    {
+        auto ref = m_chain.rateConverter();
+        m_converter = std::move(ref.converter);
+        m_converterGeneration = ref.generation;
+    }
+    m_converterFailed.store(false, std::memory_order_relaxed);
+    // 處理器在開裝置時才建立、讀到的是當時的設定，之前的重做要求不用再做
+    m_redoGeneration = m_chain.redoGeneration();
+    m_startRedoGeneration = m_redoGeneration;
+    {
+        const std::lock_guard lock(m_stateMutex);
+        m_converterError.clear();
+    }
+    m_caps = {};
+    m_rejectedOutput = {};
     auto opened = openOutput(track.source->format(), track.track, backend);
     if (!opened) {
         return opened.error();
@@ -71,7 +60,8 @@ Result<PlaybackEngine::Status> PlaybackEngine::play(EngineTrack track, IOutputBa
     m_underruns.store(0, std::memory_order_relaxed);
     m_stopDecoding.store(false, std::memory_order_relaxed);
     m_decodeDone.store(false, std::memory_order_relaxed);
-    m_switching.store(false, std::memory_order_relaxed);
+    // 開裝置時轉換器準備失敗：補的靜音是等上層重開，不算欠載（AC-20-6）
+    m_switching.store(m_converterFailed.load(std::memory_order_relaxed), std::memory_order_relaxed);
     m_flushRequest.store(false, std::memory_order_relaxed);
     m_seekPending.store(false, std::memory_order_relaxed);
     m_dropNext.store(false, std::memory_order_relaxed);
@@ -79,6 +69,7 @@ Result<PlaybackEngine::Status> PlaybackEngine::play(EngineTrack track, IOutputBa
     m_unwriteRequest.store(false, std::memory_order_relaxed);
     m_writtenFrames = 0;
     m_gainSettledAt = 0;
+    m_processedUntil = 0;
     // 前面沒有聲音，音量直接從設定值開始，不用過渡
     m_volume.snap();
     m_next.reset();
@@ -115,76 +106,6 @@ Result<PlaybackEngine::Status> PlaybackEngine::play(EngineTrack track, IOutputBa
     return this->status();
 }
 
-Result<PlaybackEngine::Status> PlaybackEngine::openOutput(const AudioFormat& sourceFormat,
-                                                          const TrackRef& track,
-                                                          IOutputBackend& backend) {
-    m_dsdPathRejected = false;
-    Status status;
-    status.sourceFormat = sourceFormat;
-    status.outputFormat = sourceFormat;
-    status.backend = backend.name();
-
-    qint64 outputChunkFrames = kChunkFrames;
-    std::vector<std::unique_ptr<IProcessor>> processors;
-    std::shared_ptr<DsdSink> dsdSink;
-    const DsdFormat dsd = DsdFormat::from(sourceFormat);
-    if (dsd.isValid()) {
-        // DSD 不經過處理器鏈：任何改動都會把位元流變成噪音（音量只接在轉 PCM 的輸出之後）
-        if (!m_dsdSink) {
-            return Error{QStringLiteral("沒有 DSD 包裝器（進階輸出模組未啟用）"), 0,
-                         QStringLiteral("PlaybackEngine::play")};
-        }
-        if (auto checked = checkDsdPath(backend); !checked) {
-            return checked.error();
-        }
-        auto opened = m_dsdSink->open(dsd);
-        if (!opened) {
-            return opened.error();
-        }
-        status.outputFormat = opened.value();
-        outputChunkFrames = m_dsdSink->maxOutputFrames(kChunkFrames);
-        dsdSink = m_dsdSink;
-        status.volumeAvailable = prepareDsdVolume(status.outputFormat, outputChunkFrames);
-    } else {
-        processors = m_chain.createAll();
-        for (const auto& processor : processors) {
-            processor->prepareTrack(sourceFormat, track);
-        }
-        m_volume.prepare(sourceFormat);
-    }
-
-    auto device = backend.open(status.outputFormat);
-    if (!device) {
-        return device.error();
-    }
-    status.deviceFormat = device.value();
-    status.pathReasons = pathReasons(status, backend, dsdSink.get());
-    m_activeDsdSink = std::move(dsdSink);
-
-    // 播放中不再配置：緩衝都在這裡一次配好
-    const int outputFrameBytes = status.outputFormat.bytesPerFrame();
-    const qint64 bufferFrames = framesPerSecond(status.outputFormat) * kBufferMilliseconds / 1000;
-    const qint64 minFrames = outputChunkFrames * 4;
-    m_ring = std::make_unique<RingBuffer>(static_cast<std::size_t>(
-        (bufferFrames > minFrames ? bufferFrames : minFrames) * outputFrameBytes));
-    m_readBuffer.assign(static_cast<std::size_t>(kChunkFrames * sourceFormat.bytesPerFrame()),
-                        std::byte{0});
-    if (m_activeDsdSink) {
-        m_dsdBuffer.assign(static_cast<std::size_t>(outputChunkFrames * outputFrameBytes),
-                           std::byte{0});
-    } else {
-        m_floatBuffer.assign(static_cast<std::size_t>(kChunkFrames * sourceFormat.channels), 0.0);
-    }
-    m_outputFrameBytes = outputFrameBytes;
-    prepareSilence();
-    {
-        const std::lock_guard lock(m_stateMutex);
-        m_processors.swap(processors);
-        m_status = status;
-    }
-    return status;
-}
-
 void PlaybackEngine::stop() {
     if (!m_backend) {
         return;
@@ -198,6 +119,7 @@ void PlaybackEngine::stop() {
     m_backend->stop();
     m_backend->close();
     m_backend = nullptr;
+    m_fade.clear();
     m_source.reset();
     m_next.reset();
     {
@@ -206,6 +128,8 @@ void PlaybackEngine::stop() {
         m_seekInFlight = false;
     }
     m_activeDsdSink.reset();
+    m_converting = false;
+    m_converter.reset();
     m_ring.reset();
     m_outputFrameBytes = 0;
 }
@@ -232,6 +156,11 @@ PlaybackEngine::Status PlaybackEngine::status() const {
             status.reasons.append(processor->reason());
         }
     }
+    // 處理順序：處理器 → 取樣率轉換 → 音量（AC-21-7），說明也照這個順序
+    if (!status.rateReason.isEmpty()) {
+        status.bitPerfect = false;
+        status.reasons.append(status.rateReason);
+    }
     // 音量照使用者的設定回報（改回 100% 時增益還要約 30 毫秒才回到 1.0，那一小段不另外顯示）
     if (status.volumeAvailable && m_volume.percent() != 100) {
         status.bitPerfect = false;
@@ -249,11 +178,19 @@ qint64 PlaybackEngine::render(std::byte* dest, qint64 frames) noexcept {
             static_cast<qint64>(m_ring->discard(m_ring->readable())) / m_outputFrameBytes;
         m_flushRequest.store(false, std::memory_order_release);
     }
+    if (m_fade.active() && m_fade.done()) {
+        // 停止前淡出完了（DoP、原生 DSD 一開始就是）：緩衝裡剩下的不再送出，只補靜音
+        m_ringFramesOut +=
+            static_cast<qint64>(m_ring->discard(m_ring->readable())) / m_outputFrameBytes;
+    }
     if (m_unwriteRequest.load(std::memory_order_acquire)) {
         serveUnwrite();
     }
     const auto bytes = static_cast<std::size_t>(frames * m_outputFrameBytes);
     const std::size_t got = m_ring->read(dest, bytes);
+    if (got > 0 && m_fade.active()) {
+        m_fade.apply(dest, static_cast<qint64>(got) / m_outputFrameBytes);
+    }
     if (got > 0 && m_silenceFrames > 0) {
         m_ringFramesOut += static_cast<qint64>(got) / m_outputFrameBytes;
         m_silencePhase = m_ringFramesOut % m_silenceFrames;
@@ -274,9 +211,23 @@ qint64 PlaybackEngine::render(std::byte* dest, qint64 frames) noexcept {
 }
 
 bool PlaybackEngine::hasRoomForChunk() const noexcept {
-    const qint64 chunkFrames =
-        m_activeDsdSink ? m_activeDsdSink->maxOutputFrames(kChunkFrames) : kChunkFrames;
+    const qint64 chunkFrames = m_activeDsdSink ? m_activeDsdSink->maxOutputFrames(kChunkFrames)
+                               : m_converting  ? m_convertCapacity
+                                               : kChunkFrames;
     return m_ring->writable() >= static_cast<std::size_t>(chunkFrames * m_outputFrameBytes);
+}
+
+bool PlaybackEngine::canProduce() const noexcept {
+    return !m_reopenPending && !m_converterFailed.load(std::memory_order_acquire) &&
+           hasRoomForChunk();
+}
+
+std::optional<QString> PlaybackEngine::rateConverterError() const {
+    if (!m_converterFailed.load(std::memory_order_acquire)) {
+        return std::nullopt;
+    }
+    const std::lock_guard lock(m_stateMutex);
+    return m_converterError;
 }
 
 bool PlaybackEngine::produceChunk() {
@@ -309,6 +260,18 @@ bool PlaybackEngine::produceChunk() {
         produceDsdChunk(frames);
         return true;
     }
+    if (m_converting) {
+        // 經轉換器：一律 64 位元浮點；處理器 → 轉換器 → 音量（音量在 convertChunk 裡）
+        toDouble(m_readBuffer.data(), format, frames, m_floatBuffer.data());
+        for (const auto& processor : m_processors) {
+            if (processor->isActive()) {
+                processor->process(m_floatBuffer.data(), frames, format.channels);
+            }
+        }
+        // 出錯時停止送出、等上層重開（不是解碼結束）；要求停止時迴圈自己會結束
+        convertChunk(frames);
+        return true;
+    }
     bool anyActive = false;
     for (const auto& processor : m_processors) {
         anyActive = anyActive || processor->isActive();
@@ -337,6 +300,12 @@ bool PlaybackEngine::produceChunk() {
     if (rampFrames > 0) {
         m_gainSettledAt = m_writtenFrames + rampFrames;
     }
+    if (anyActive) {
+        m_processedUntil = m_writtenFrames + frames;
+    }
+    if (m_fadePos < m_fadeFrames) {
+        blendRedo(m_readBuffer.data(), frames);
+    }
     writeToRing(m_readBuffer.data(), frames);
     return true;
 }
@@ -358,14 +327,22 @@ void PlaybackEngine::decodeLoop() {
         if (m_dropNext.exchange(false, std::memory_order_acq_rel)) {
             dropNext();
         }
-        if (m_volumeDirty.load(std::memory_order_acquire) &&
-            std::chrono::steady_clock::now() - m_lastVolumeRedo >= kVolumeRedoInterval) {
-            m_volumeDirty.store(false, std::memory_order_release);
-            if (!redoForVolume()) {
+        // 音量與處理器設定的重做共用同一套（同時都有時合併成一次）
+        const quint64 redoGeneration = m_chain.redoGeneration();
+        if ((m_volumeDirty.load(std::memory_order_acquire) || redoGeneration != m_redoGeneration) &&
+            std::chrono::steady_clock::now() - m_lastRedo >= kRedoInterval) {
+            m_redoGeneration = redoGeneration;
+            const bool volume = m_volumeDirty.exchange(false, std::memory_order_acq_rel);
+            if (!redoBuffer(volume)) {
                 finishDecoding(m_error);
                 return;
             }
-            m_lastVolumeRedo = std::chrono::steady_clock::now();
+            m_lastRedo = std::chrono::steady_clock::now();
+            continue;
+        }
+        if (m_converterFailed.load(std::memory_order_acquire)) {
+            // 轉換器出錯：不再送轉換後的資料，等上層關掉轉換器、從目前位置重開（AC-20-7）
+            std::this_thread::sleep_for(kFullWait);
             continue;
         }
         if (m_reopenPending) {

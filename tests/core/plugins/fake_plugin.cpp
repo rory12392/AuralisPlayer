@@ -1,36 +1,152 @@
 // 測試用的假外掛 DLL：同一份原始碼依 FAKE_PLUGIN_MODE 建成幾個行為不同的 DLL（T-103）。
-//   ok     回傳正確的結構，api 指向值為 42 的整數
-//   throw  進入點丟出例外
-//   null   進入點回傳空值（外掛自己判斷初始化失敗）
-//   abi    回傳的 ABI 版本和核心不同
-#include <auralis/plugin_entry.h>
+// T-136 起是 ABI 2，只用外掛 SDK 的 C 契約。
+//   ok        正確的 output 外掛：工廠名稱是外掛 id、沒有裝置
+//   throw     進入點丟出例外（違反契約，主程式的 SEH 保護接住）
+//   null      進入點回傳 AURALIS_OK 但沒有交出資訊
+//   error     進入點回傳錯誤碼 AURALIS_ERR_FAILED
+//   abi       交出的 ABI 版本和主程式不同
+//   abi1      ABI 1 的外掛：只匯出舊的進入點 auralis_plugin_entry（被呼叫就讓測試程式結束）
+//   small     資訊結構的 structSize 比 ABI 2 第一版小
+//   smallapi  output 能力表的 structSize 比 ABI 2 第一版小
+//   fnfail    進入點正常，建立工廠（createFactory）回傳錯誤碼（函式回錯）
+//   dsp       正確的 dsp 外掛（T-127），兩種處理都沒提供
+#include <auralis_plugin/dsp.h>
+#include <auralis_plugin/output.h>
 
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 
+#if FAKE_PLUGIN_ABI1
+// ABI 1 的進入點（沒有參數、交出 C++ 物件）。主程式要不呼叫它就拒載，被呼叫就是錯。
+extern "C" __declspec(dllexport) const void* auralis_plugin_entry() {
+    std::abort();
+}
+#else
+
 namespace {
 
-int g_api = 42;
-
 constexpr const char* kMode = FAKE_PLUGIN_MODE;
+
+bool mode(const char* name) {
+    return std::strcmp(kMode, name) == 0;
+}
 
 [[noreturn]] void failEntry() {
     throw std::runtime_error("假外掛初始化失敗");
 }
 
-AuralisPluginEntry g_entry{AURALIS_PLUGIN_ABI_VERSION, FAKE_PLUGIN_ID, "output", &g_api};
+// 工廠只有一個（靜態物件），沒有裝置；後端永遠建不出來
+struct FakeFactory {
+    int unused;
+} g_factory;
+
+void AURALIS_CALL factoryDestroy(AuralisOutputFactory*) {}
+const char* AURALIS_CALL factoryName(AuralisOutputFactory*) {
+    return FAKE_PLUGIN_ID;
+}
+const char* AURALIS_CALL factoryNote(AuralisOutputFactory*) {
+    return "";
+}
+AuralisResult AURALIS_CALL factoryDevices(AuralisOutputFactory*,
+                                          const AuralisOutputDevice** devices, uint32_t* count) {
+    *devices = nullptr;
+    *count = 0;
+    return AURALIS_OK;
+}
+AuralisResult AURALIS_CALL factoryCreate(AuralisOutputFactory*, const char*,
+                                         AuralisOutputBackend**) {
+    return AURALIS_ERR_NOT_FOUND;
+}
+const char* AURALIS_CALL factoryLastError(AuralisOutputFactory*) {
+    return "假外掛沒有裝置";
+}
+
+void AURALIS_CALL backendDestroy(AuralisOutputBackend*) {}
+const char* AURALIS_CALL backendName(AuralisOutputBackend*) {
+    return FAKE_PLUGIN_ID;
+}
+AuralisResult AURALIS_CALL backendOpen(AuralisOutputBackend*, const AuralisAudioFormat*,
+                                       AuralisAudioFormat*) {
+    return AURALIS_ERR_BAD_STATE;
+}
+AuralisResult AURALIS_CALL backendStart(AuralisOutputBackend*, const AuralisRenderSource*) {
+    return AURALIS_ERR_BAD_STATE;
+}
+void AURALIS_CALL backendVoid(AuralisOutputBackend*) {}
+AuralisResult AURALIS_CALL backendPlaybackError(AuralisOutputBackend*, const char**) {
+    return AURALIS_OK;
+}
+const char* AURALIS_CALL backendText(AuralisOutputBackend*) {
+    return "";
+}
+
+AuralisResult AURALIS_CALL createFactory(const AuralisOutputFactoryParams*,
+                                         AuralisOutputFactory** factory) {
+    if (mode("fnfail")) {
+        return AURALIS_ERR_FAILED;
+    }
+    *factory = reinterpret_cast<AuralisOutputFactory*>(&g_factory);
+    return AURALIS_OK;
+}
+
+const AuralisOutputFactoryApi kFactoryApi{sizeof(AuralisOutputFactoryApi),
+                                          factoryDestroy,
+                                          factoryName,
+                                          factoryNote,
+                                          factoryDevices,
+                                          factoryCreate,
+                                          factoryLastError};
+const AuralisOutputBackendApi kBackendApi{sizeof(AuralisOutputBackendApi),
+                                          backendDestroy,
+                                          backendName,
+                                          backendOpen,
+                                          backendStart,
+                                          backendVoid,
+                                          backendVoid,
+                                          backendPlaybackError,
+                                          backendText,
+                                          backendText};
+
+AuralisOutputPluginApi g_outputApi{sizeof(AuralisOutputPluginApi), 0, createFactory, &kFactoryApi,
+                                   &kBackendApi};
+const AuralisDspPluginApi kDspApi{sizeof(AuralisDspPluginApi), 0, nullptr, nullptr};
+
+AuralisPluginInfo g_info{sizeof(AuralisPluginInfo), AURALIS_SDK_ABI_VERSION, FAKE_PLUGIN_ID,
+                         AURALIS_PLUGIN_TYPE_OUTPUT, &g_outputApi};
 
 } // namespace
 
-extern "C" __declspec(dllexport) const AuralisPluginEntry* auralis_plugin_entry() {
-    if (std::strcmp(kMode, "throw") == 0) {
+extern "C" AURALIS_PLUGIN_EXPORT AuralisResult AURALIS_CALL
+auralis_plugin_entry2(const AuralisHostApi* host, const AuralisPluginInfo** info) {
+    if (host == nullptr || host->structSize < AURALIS_HOST_API_MIN_SIZE) {
+        return AURALIS_ERR_UNSUPPORTED;
+    }
+    if (mode("throw")) {
         failEntry();
     }
-    if (std::strcmp(kMode, "null") == 0) {
-        return nullptr;
+    if (mode("null")) {
+        *info = nullptr;
+        return AURALIS_OK;
     }
-    if (std::strcmp(kMode, "abi") == 0) {
-        g_entry.abiVersion = AURALIS_PLUGIN_ABI_VERSION + 98;
+    if (mode("error")) {
+        return AURALIS_ERR_FAILED;
     }
-    return &g_entry;
+    if (mode("abi")) {
+        g_info.abiVersion = AURALIS_SDK_ABI_VERSION + 98;
+    }
+    if (mode("small")) {
+        g_info.structSize = static_cast<uint32_t>(offsetof(AuralisPluginInfo, capability));
+    }
+    if (mode("smallapi")) {
+        g_outputApi.structSize =
+            static_cast<uint32_t>(offsetof(AuralisOutputPluginApi, backendApi));
+    }
+    if (mode("dsp")) {
+        g_info.type = AURALIS_PLUGIN_TYPE_DSP;
+        g_info.capability = &kDspApi;
+    }
+    *info = &g_info;
+    return AURALIS_OK;
 }
+#endif

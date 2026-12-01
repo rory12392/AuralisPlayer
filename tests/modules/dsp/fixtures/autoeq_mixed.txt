@@ -1,0 +1,24 @@
+# 測試用：大小寫、空白、小數點寫法、OFF、不支援的類型、超出範圍、超過 10 段
+preamp:+2.0db
+
+Filter 1: ON PK Fc 100 Hz Gain 3.0 dB Q 1.0
+filter 2 :  off   pk   fc 200hz   gain -1,5db   q 0,7
+FILTER 3: ON LSC Fc 50 Hz Gain +4 dB Q .7
+Filter 4: ON LP Fc 18000 Hz Q 0.71
+Filter 5: ON HP Fc 20 Hz Q 0.71
+Filter 6: ON LS Fc 80 Hz Gain 3.0 dB Q 0.7
+Filter 7: ON PK Fc 30000 Hz Gain 1.0 dB Q 1.0
+Filter 8: ON PK Fc 1000 Hz Gain nan dB Q 1.0
+Filter 9: ON PK Fc 1000 Hz Gain 1.0 dB Q inf
+Filter 10: ON PK Fc 1000 Hz Gain 20.0 dB Q 1.0
+Filter 11: ON HSC Fc 8000 Hz Gain -2.0 dB Q 0.7
+Filter 12: ON PK Fc 300 Hz Gain 1.0 dB Q 1.0
+Filter 13: ON PK Fc 400 Hz Gain 1.0 dB Q 1.0
+Filter 14: ON PK Fc 500 Hz Gain 1.0 dB Q 1.0
+Filter 15: ON PK Fc 600 Hz Gain 1.0 dB Q 1.0
+Filter 16: ON PK Fc 700 Hz Gain 1.0 dB Q 1.0
+Filter 17: ON PK Fc 800 Hz Gain 1.0 dB Q 1.0
+Filter 18: ON PK Fc 900 Hz Gain 1.0 dB Q 1.0
+Filter 19: ON PK Fc 1100 Hz Gain 1.0 dB Q 1.0
+Channel: all
+GraphicEQ: 20 0; 30 1; 40 2

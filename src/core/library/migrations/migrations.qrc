@@ -3,5 +3,6 @@
     <qresource prefix="/migrations">
         <file>0001_initial.sql</file>
         <file>0002_track_bitrate_added.sql</file>
+        <file>0003_eq_presets.sql</file>
     </qresource>
 </RCC>

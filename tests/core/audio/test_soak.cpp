@@ -77,11 +77,17 @@ TEST_CASE("AC-04-5：不連續檢查：PCM 相鄰樣本差超過門檻才算，�
     check.feed(bytesOf(jump), 1);
     CHECK(check.pcmJumps() == 2);
     CHECK(check.maxPcmStep() > 0.37);
-    // 重開裝置後不和上一次的最後一框比，累計的次數保留
+    // 重開裝置：上一次最後一框（1/2）之後裝置就停了，等於跳到 0，兩個聲道各算一次（M-08 審查修正：
+    // 涵蓋重開的交界）；新的一次不和上一次的最後一框比，累計的次數保留
     check.begin(pcm24());
-    const auto restart = frames24({0});
+    CHECK(check.pcmJumps() == 4);
+    const auto restart = frames24({0x40000000});
     check.feed(bytesOf(restart), 1);
-    CHECK(check.pcmJumps() == 2);
+    CHECK(check.pcmJumps() == 4);
+    // 上一次最後送的是靜音時（淡出、換格式的排空）重開不算
+    check.feed(bytesOf(frames24({0x30000000, 0x20000000, 0x10000000, 0})), 4);
+    check.begin(pcm24());
+    CHECK(check.pcmJumps() == 4);
 }
 
 TEST_CASE("AC-04-6：不連續檢查：DoP 標記要一框一框交替，斷掉的框都算") {

@@ -1,6 +1,7 @@
 // 即時音訊路徑規則（Architecture §8）：音訊執行緒登記 MMCSS，而且播放中不配置記憶體。
 // 這個檔案替換整個測試程式的 operator new，計算在被監看的執行緒上配置了幾次。
 #include "engine_helpers.h"
+#include "fake_rate_converter.h"
 #include "fake_wasapi.h"
 #include "signal_writer.h"
 
@@ -193,6 +194,39 @@ TEST_CASE("即時路徑：同格式無縫接續下一首的期間，音訊執行
     g_watchedThread = 0;
     CHECK(engine.position().token == 2);
     engine.stop();
+    CHECK(g_watchedAllocations.load() == 0);
+}
+
+TEST_CASE("AC-20-6：經取樣率轉換器時，解碼執行緒的 process 路徑（含曲尾 drain）不配置記憶體") {
+    ProcessorChainImpl chain;
+    chain.add(std::make_shared<HalfGainFactory>(), 200);
+    auto converter = std::make_shared<auralis::test::FakeRateConverter>(32, 176400);
+    chain.setRateConverter(converter);
+    PlaybackEngine engine(chain);
+    engine.setVolume(70);
+    CaptureBackend capture(fastCapture());
+    capture.setDeviceCaps(auralis::test::capsTo192());
+    const AudioFormat format = auralis::test::cd();
+    auto source = std::make_unique<MemorySource>(format, makeNoise(format, 44100 * 3, 9));
+    REQUIRE(engine.play(std::move(source), capture).hasValue());
+    // 解碼執行緒在後端啟動之後才開：等它第一次呼叫轉換器（之前 play() 預填是在這條執行緒）
+    const unsigned long caller = GetCurrentThreadId();
+    const auto started = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while ((converter->thread == 0 || converter->thread == caller) &&
+           std::chrono::steady_clock::now() < started) {
+        std::this_thread::yield();
+    }
+    REQUIRE(converter->thread != caller);
+    g_watchedAllocations = 0;
+    g_watchedThread = converter->thread.load();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (!engine.isFinished() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    REQUIRE(engine.isFinished());
+    g_watchedThread = 0;
+    engine.stop();
+    CHECK(converter->drainCalls >= 1);
     CHECK(g_watchedAllocations.load() == 0);
 }
 

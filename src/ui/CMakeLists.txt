@@ -22,6 +22,7 @@ set(ui_qml_files
     components/Menu.qml
     components/MenuItem.qml
     components/NoticeBar.qml
+    components/NumberField.qml
     components/PageArea.qml
     components/Panel.qml
     components/Popover.qml

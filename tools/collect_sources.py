@@ -11,7 +11,8 @@
 2. 發佈包用到的 vcpkg port：每個 port 從建置資料夾的 `vcpkg_installed/<triplet>/share/<port>/vcpkg.spdx.json`
    讀版本、port 目錄的 git 樹與原始碼封存的 SHA-512；封存從 vcpkg 的 `downloads/` 找 SHA-512 相符的檔案，
    port 目錄（portfile、補丁）用 `git archive <樹>` 從 vcpkg repo 取出，並核對和 vcpkg.json 的 baseline 一致。
-   ASIO SDK 也在這裡（asiosdk port 下載的 Steinberg 封存）。只在測試用的 port（catch2）不收；
+   ASIO SDK 也在這裡（asiosdk port 下載的 Steinberg 封存）；官方升頻外掛的 libsoxr（soxr port，T-130）
+   隨主程式包內建，標 main。只在測試用的 port（catch2）不收；
    建置用的 vcpkg 輔助 port 分類為 build，照樣列出。
    每個 port 標出屬於哪個發佈包（T-103）：asiosdk 標 plugin-asio。主程式包（main）內建 ASIO 外掛（T-105），
    所以它的對應原始碼是全部的 port；只有外掛的包（plugin-asio）是 asiosdk 與外掛連結的 Qt Core（qtbase）。
@@ -194,6 +195,11 @@ def main() -> int:
 
     build = args.build_dir.resolve()
     cache = read_cmake_cache(build)
+    # 研究用外掛（US-22，T-131）不進任何發佈物：建置設定指向研究用外掛資料夾時不收（它的原始碼不在 git，
+    # 這個建置也不是發佈建置）
+    if cache.get("AURALIS_PRIVATE_PLUGINS_DIR", ""):
+        print("這個建置設定有研究用外掛（AURALIS_PRIVATE_PLUGINS_DIR），不是發佈建置，不收對應原始碼", file=sys.stderr)
+        return 1
     vcpkg_root = Path(cache["CMAKE_TOOLCHAIN_FILE"]).resolve().parents[2]
     qt_dir = Path(cache["Qt6_DIR"]).resolve().parents[2]
     triplet = cache.get("VCPKG_TARGET_TRIPLET", "x64-windows")

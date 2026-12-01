@@ -23,6 +23,8 @@ add_executable(auralis_out_tests
     test_section_sync.cpp
     # 曲目右鍵選單的「計算 ReplayGain」（T-88）：載入模組真正的區塊
     test_r128_track_menu.cpp
+    # output 外掛的轉接層（ABI 2，T-136）：程式裡的假函式表＋核心測試的假外掛 DLL
+    test_output_plugin.cpp
     ${PROJECT_SOURCE_DIR}/tests/ui/fake_outputs.h
     ${PROJECT_SOURCE_DIR}/tests/core/audio/signal_writer.cpp
     # 假的播放服務（DSD 輸出方式在播放中切換時呼叫了哪些方法）
@@ -42,6 +44,9 @@ target_include_directories(auralis_out_tests PRIVATE
 find_package(TagLib CONFIG REQUIRED)
 target_link_libraries(auralis_out_tests PRIVATE TagLib::tag)
 target_compile_definitions(auralis_out_tests PRIVATE AURALIS_TEST_TMP="${AURALIS_TEST_TMP}")
+# 轉接層測試經外掛管理載入的假外掛 DLL（tests/CMakeLists.txt 建，T-136）
+target_compile_definitions(auralis_out_tests PRIVATE AURALIS_FAKE_PLUGINS="${fake_plugin_dir}")
+add_dependencies(auralis_out_tests auralis_fake_plugin_ok auralis_fake_plugin_fnfail)
 target_link_libraries(auralis_out_tests PRIVATE auralis_ui auralis_uiplugin)
 # signal_writer.cpp 直接用 FFmpeg 的編碼器
 find_package(FFMPEG REQUIRED)
@@ -52,10 +57,10 @@ target_link_libraries(auralis_out_tests PRIVATE ${FFMPEG_LIBRARIES})
 # 後端在 ASIO 外掛（T-103），測試直接連外掛的後端本體；另外載入建好的 AuralisAsio.dll 走一次外掛管理
 if(TARGET auralis_asio_impl)
     target_sources(auralis_out_tests PRIVATE fake_asio.h test_asio_backend.cpp test_asio_dsd.cpp
-        test_asio_plugin.cpp)
+        test_asio_plugin.cpp test_asio_caps.cpp)
     target_link_libraries(auralis_out_tests PRIVATE auralis_asio_impl)
     # IASIO 介面的宣告需要完整的 COM 標頭（interface 巨集）
-    set_source_files_properties(test_asio_backend.cpp test_asio_dsd.cpp
+    set_source_files_properties(test_asio_backend.cpp test_asio_dsd.cpp test_asio_caps.cpp
         PROPERTIES COMPILE_OPTIONS /UWIN32_LEAN_AND_MEAN)
     add_dependencies(auralis_out_tests auralis_plugin_asio)
     target_compile_definitions(auralis_out_tests PRIVATE

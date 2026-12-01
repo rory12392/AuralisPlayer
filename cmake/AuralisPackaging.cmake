@@ -1,6 +1,12 @@
 # 免安裝 zip：cmake --build --preset windows-release --target package
 # exe、Qt DLL 與 QML 外掛放在 zip 的根目錄，旁邊的 portable.flag 讓程式把資料放在 <exe 所在>\data\。
 
+# 研究用外掛（T-131，US-22 AC-22-2）不進任何發佈物：建置設定帶研究用外掛資料夾時打包（zip、安裝檔）
+# 直接失敗（發佈用的 windows-release 設定時就擋下了，這裡擋開發建置手動打包）
+if(NOT "${AURALIS_PRIVATE_PLUGINS_DIR}" STREQUAL "")
+    install(CODE "message(FATAL_ERROR \"這個建置設定有研究用外掛（AURALIS_PRIVATE_PLUGINS_DIR），不能打包；發佈請用 windows-release（US-22）\")")
+endif()
+
 # vcpkg 的 DLL（FFmpeg、SQLite…）由根 CMakeLists.txt 的 X_VCPKG_APPLOCAL_DEPS_INSTALL 跟著 exe 安裝
 install(TARGETS AuralisPlayer
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
@@ -90,6 +96,20 @@ install(CODE "
     set(AURALIS_PACKAGE_ROOT \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}\")
     set(AURALIS_BUNDLED_ASIO ${_auralis_bundled_asio})
     include(\"${PROJECT_SOURCE_DIR}/cmake/AuralisNoAsioCheck.cmake\")
+")
+# 打包後檢查（T-131）：plugins\ 只有官方外掛，沒有研究用外掛的 id 與資料夾路徑
+get_property(_auralis_private_markers GLOBAL PROPERTY AURALIS_PRIVATE_PLUGIN_IDS)
+if(NOT "${AURALIS_PRIVATE_PLUGINS_DIR}" STREQUAL "")
+    file(TO_CMAKE_PATH "${AURALIS_PRIVATE_PLUGINS_DIR}" _auralis_private_path)
+    list(APPEND _auralis_private_markers "${_auralis_private_path}")
+endif()
+string(REPLACE ";" "," _auralis_private_markers "${_auralis_private_markers}")
+string(REPLACE ";" "," _auralis_official_ids "${AURALIS_OFFICIAL_PLUGIN_IDS}")
+install(CODE "
+    set(AURALIS_PACKAGE_ROOT \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}\")
+    set(AURALIS_OFFICIAL_IDS \"${_auralis_official_ids}\")
+    set(AURALIS_PRIVATE_MARKERS \"${_auralis_private_markers}\")
+    include(\"${PROJECT_SOURCE_DIR}/cmake/AuralisPrivatePluginsCheck.cmake\")
 ")
 
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/portable.flag "")

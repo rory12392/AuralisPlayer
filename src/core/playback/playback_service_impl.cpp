@@ -26,8 +26,8 @@ PlaybackServiceImpl::PlaybackServiceImpl(SourceRegistryImpl& sources, OutputRegi
 PlaybackServiceImpl::PlaybackServiceImpl(SourceRegistryImpl& sources, OutputRegistryImpl& outputs,
                                          ProcessorChainImpl& processors, quint32 seed,
                                          QObject* parent)
-    : PlaybackService(parent), m_sources(sources), m_outputs(outputs), m_queue(seed),
-      m_engine(processors) {
+    : PlaybackService(parent), m_sources(sources), m_outputs(outputs), m_processors(processors),
+      m_queue(seed), m_engine(processors) {
     m_timer.setInterval(kPollMs);
     connect(&m_timer, &QTimer::timeout, this, &PlaybackServiceImpl::poll);
     m_starter = std::thread([this] { starterLoop(); });
@@ -153,6 +153,8 @@ void PlaybackServiceImpl::finishStart(const StartResult& result) {
     m_sourceRate = info.sourceRate;
     m_durationMs = info.durationMs;
     m_outputRate = framesPerSecond(result.outputFormat);
+    m_converterGeneration = m_engine.rateConverterGeneration();
+    m_redoGeneration = m_engine.processorRedoGeneration();
     m_outputError.clear();
     m_queue.setCurrent(entry.id);
     setState(State::Playing);
@@ -171,6 +173,9 @@ void PlaybackServiceImpl::poll() {
         // 裝置被拔除或被佔用（AC-02-4）：停止並留下原因，裝置恢復後可以再按播放
         stopWithError(deviceErrorText(failure->kind, failure->error));
         return;
+    }
+    if (checkRateConverter() || checkProcessorRedo()) {
+        return; // 從目前位置重開了
     }
     const PlaybackEngine::Position position = m_engine.position();
     if (position.token != m_token) {
@@ -246,6 +251,13 @@ void PlaybackServiceImpl::stopEngine() {
     m_engine.stop();
 }
 
+void PlaybackServiceImpl::fadeOutEngine() {
+    // 開始中的要求還在背景執行緒時引擎不歸這裡，照舊直接停（那時還沒在送聲音）
+    if (!m_starting) {
+        m_engine.fadeOut();
+    }
+}
+
 void PlaybackServiceImpl::stopWithError(const QString& error) {
     qCWarning(lcPlayback).noquote() << "播放停止：" << error;
     stopEngine();
@@ -270,8 +282,10 @@ void PlaybackServiceImpl::updateOutputStatus() {
     OutputStatus status;
     bool hasVolume = false;
     bool volumeAvailable = true;
+    RateConversionStatus rate;
     if (!m_starting && m_engine.isPlaying()) {
         const PlaybackEngine::Status engine = m_engine.status();
+        rate = engine.rate;
         status.backend = engine.backend;
         status.sourceFormat = engine.sourceFormat;
         status.deviceFormat = engine.deviceFormat;
@@ -282,6 +296,7 @@ void PlaybackServiceImpl::updateOutputStatus() {
     } else if (m_state == State::Paused) {
         status = m_output; // 暫停時裝置關著，顯示暫停前的狀態；只有音量那一項跟著現在的設定
         volumeAvailable = m_volumeAvailable;
+        rate = m_rateStatus;
         if (m_outputHasVolume) {
             status.reasons.removeLast();
         }
@@ -300,6 +315,10 @@ void PlaybackServiceImpl::updateOutputStatus() {
     if (volumeAvailable != m_volumeAvailable) {
         m_volumeAvailable = volumeAvailable;
         emit volumeAvailableChanged(volumeAvailable);
+    }
+    if (!(rate == m_rateStatus)) {
+        m_rateStatus = rate;
+        emit rateConversionChanged(rate);
     }
 }
 

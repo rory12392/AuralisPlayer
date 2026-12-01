@@ -3,6 +3,7 @@
 #include "audio/realtime_thread.h"
 
 #include <auralis/audio_output.h>
+#include <auralis/rate_converter.h>
 
 #include <QByteArray>
 #include <QList>
@@ -22,7 +23,8 @@ public:
 
     explicit ContinuityCheck(double threshold = 0.0) : m_threshold(threshold) {}
 
-    /// 開裝置時（音訊執行緒沒在跑）：換成這次的格式，累計的次數保留。
+    /// 開裝置時（音訊執行緒沒在跑）：換成這次的格式，累計的次數保留；上一次開啟最後送出的
+    /// PCM 樣本離 0 超過門檻（關裝置時沒淡出）算一次跳變。
     void begin(const AudioFormat& format) noexcept;
     void feed(const std::byte* data, qint64 frames) noexcept;
 
@@ -54,7 +56,7 @@ private:
 /// 測試用的輸出後端：不開實體裝置，以模擬的裝置節奏在即時音訊執行緒（MMCSS）呼叫 render，
 /// 把送進「裝置緩衝」的位元組原封不動記下來，讓自動測試做位元比對與欠載計數。
 /// 記錄的空間在 open() 一次配好，音訊執行緒裡不配置。
-class CaptureBackend final : public IOutputBackend {
+class CaptureBackend final : public IOutputBackend, public DeviceCapsSource {
 public:
     struct Options {
         /// 相對於實際時間的速度（2.0 表示裝置以兩倍速消耗資料），讓測試跑短一點。
@@ -96,6 +98,12 @@ public:
     unsigned long audioThreadId() const noexcept { return m_thread.nativeId(); }
     /// 不連續檢查的結果（Options::continuityThreshold > 0 時才有檢查）。在 stop() 之後讀。
     const ContinuityCheck& continuity() const noexcept { return m_continuity; }
+    /// 回報給取樣率轉換器的裝置能力（測試設定；預設是空的＝不知道）。在開始播放前設定。
+    void setDeviceCaps(DeviceCaps caps) { m_caps = std::move(caps); }
+    DeviceCaps deviceCaps(quint16 channels) override {
+        (void)channels;
+        return m_caps;
+    }
 
 private:
     bool step() noexcept;
@@ -115,6 +123,7 @@ private:
     qint64 m_startTicks = 0;
     RealtimeThread m_thread;
     ContinuityCheck m_continuity;
+    DeviceCaps m_caps;
     std::atomic<qint64> m_sourceFrames{0};
 };
 

@@ -31,6 +31,13 @@ GPLv3 and may only be used as described in the "Steinberg ASIO Usage
 Guidelines" that come with the ASIO SDK (see
 plugins\AuralisAsio\ASIO-LOGO-README.txt).
 
+This package also includes the official upsampler plugin, preinstalled in
+plugins\AuralisUpsampler\ (AuralisUpsampler.dll, plugin.json and
+soxr.dll). It uses the SoX Resampler library (libsoxr) through the
+separate DLL soxr.dll (see section 3.11). The plugin folder has its own
+THIRD-PARTY-NOTICES.txt and a licenses folder with the libsoxr licence
+texts.
+
 Source code. The following are offered as attachments on the Release page
 of
   https://github.com/rory12392/AuralisPlayer/releases
@@ -201,6 +208,17 @@ License: GNU General Public License, version 3 only (GPL-3.0-only, LICENSE)
     - IBM Plex Mono (Light, Regular): Copyright IBM Corp.
       ("Plex" is a Reserved Font Name).
       SIL Open Font License 1.1 (licenses/OFL-IBMPlexMono.txt)
+
+3.11 libsoxr (SoX Resampler library) 0.1.3
+     (soxr.dll in plugins\AuralisUpsampler\)
+    Copyright (c) 2007-18 robs@users.sourceforge.net
+    License: GNU Lesser General Public License, version 2.1 or later
+    (plugins\AuralisUpsampler\licenses\soxr.txt and
+    plugins\AuralisUpsampler\licenses\LGPL-2.1.txt). soxr.dll also
+    contains PFFFT (FFTPACK license) and Ooura FFT code; their notices are
+    in plugins\AuralisUpsampler\THIRD-PARTY-NOTICES.txt.
+    Source code: https://sourceforge.net/projects/soxr/files/soxr-0.1.3-Source.tar.xz
+      and https://github.com/microsoft/vcpkg/tree/f4c425bd7750eea5f9b59d7df2b818d3298a5e58/ports/soxr
 
 
 4. GNU Lesser General Public License, version 3

@@ -8,7 +8,7 @@ namespace auralis::core {
 
 /// 外掛的說明檔 plugin.json（每個外掛資料夾一份，和 DLL 放在一起）。全部欄位都必填：
 /// { "id": "AuralisAsio", "name": "ASIO 輸出", "type": "output", "version": "0.1.0",
-///   "appVersion": { "min": "0.1.0", "max": "0.1.0" }, "abi": 1, "dll": "AuralisAsio.dll",
+///   "appVersion": { "min": "0.1.0", "max": "0.1.0" }, "abi": 2, "dll": "AuralisAsio.dll",
 ///   "license": "GPL-3.0-only", "url": "https://…" }
 struct PluginManifest {
     /// 英數字、-、_，1–64 字；外掛資料夾的名稱要等於它。

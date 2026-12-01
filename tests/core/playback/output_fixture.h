@@ -50,12 +50,22 @@ struct DeviceState {
     std::atomic<bool> lost{false};
     bool integerOnly = false;
     QString signalChange;
+    /// 回報給取樣率轉換器的裝置能力（T-129；預設是空的＝不知道）。
+    auralis::DeviceCaps caps;
+    /// Capture 的不連續檢查門檻（0 表示不檢查；建立後端之前設定）。
+    double continuityThreshold = 0.0;
 };
 
-/// 包住 Capture 的後端：照 DeviceState 回報裝置錯誤與裝置格式。
-class TestBackend final : public auralis::IOutputBackend {
+inline CaptureBackend::Options captureOptions(const DeviceState& state) {
+    CaptureBackend::Options options = fastCapture();
+    options.continuityThreshold = state.continuityThreshold;
+    return options;
+}
+
+/// 包住 Capture 的後端：照 DeviceState 回報裝置錯誤、裝置格式與裝置能力。
+class TestBackend final : public auralis::IOutputBackend, public auralis::DeviceCapsSource {
 public:
-    explicit TestBackend(DeviceState& state) : m_state(state), m_capture(fastCapture()) {}
+    explicit TestBackend(DeviceState& state) : m_state(state), m_capture(captureOptions(state)) {}
 
     QString name() const override { return QStringLiteral("測試輸出"); }
     auralis::Result<AudioFormat> open(const AudioFormat& requested) override {
@@ -89,6 +99,10 @@ public:
                                           QStringLiteral("GetBuffer")}};
     }
     QString signalChange() const override { return m_state.signalChange; }
+    auralis::DeviceCaps deviceCaps(quint16 channels) override {
+        (void)channels;
+        return m_state.caps;
+    }
 
     const CaptureBackend& capture() const { return m_capture; }
 

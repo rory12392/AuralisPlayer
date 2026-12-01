@@ -16,6 +16,17 @@ qint64 nowTicks() noexcept {
 } // namespace
 
 void ContinuityCheck::begin(const AudioFormat& format) noexcept {
+    // 重開裝置的交界：上一次開啟最後送出的樣本之後裝置就停了（等於跳到 0），沒淡出時算一次跳變。
+    // 新的一次從第一框重新起算（從靜音開始播不算）
+    if (m_mode == Mode::Pcm && m_havePrevious) {
+        for (int ch = 0; ch < m_format.channels; ++ch) {
+            const double step = std::abs(m_previous[ch]);
+            m_maxPcmStep = step > m_maxPcmStep ? step : m_maxPcmStep;
+            if (step > m_threshold) {
+                ++m_pcmJumps;
+            }
+        }
+    }
     m_format = format;
     m_havePrevious = false;
     const bool checkable =
