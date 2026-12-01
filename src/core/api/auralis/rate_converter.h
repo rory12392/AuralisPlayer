@@ -18,6 +18,11 @@ struct DeviceCaps {
     /// 裝置能收的最大有效位元數（16、24、32）：rates 列的每個取樣率都收的（交集），轉換器挑哪個
     /// 取樣率都開得了；0 表示不知道。以轉換後的格式仍開不了時，引擎這首退回原取樣率。
     quint16 maxBits = 0;
+    /// 裝置收得下的 DSD 位元率（Hz，例：DSD128 是 5644800），由小到大；空的表示不知道或不收
+    /// （M-09，給 PCM 轉 DSD 的轉換器）。輸出後端的 deviceCaps() 回報原生 DSD 收的；引擎交給轉換器
+    /// 之前換成「經目前的 DSD 包裝器收得下的」：DoP 看包成的 PCM 取樣率在不在 rates 裡，原生 DSD
+    /// 看後端回報的這一欄，包裝器是「轉 PCM」或沒有包裝器時是空的。
+    QList<quint32> dsdRates;
 
     friend bool operator==(const DeviceCaps&, const DeviceCaps&) = default;
 };
@@ -45,11 +50,16 @@ struct RateConversionStatus {
         NotHigher,
         /// 有轉換器但這首是 DSD（DoP、原生 DSD、DSD 轉 PCM 都不經轉換器，AC-20-5）。
         Dsd,
+        /// 這首 PCM 經轉換器調變成 DSD（PCM 轉 DSD，US-28）：sourceRate → outputRate（DSD
+        /// 位元率），
+        /// 以 DoP 或原生 DSD 送出。
+        ToDsd,
     };
     State state = State::Off;
     /// 來源取樣率（Hz）；DSD 是 DSD 取樣率。
     quint32 sourceRate = 0;
-    /// 實際送到裝置的取樣率（Hz；DoP 是 DSD 率 ÷ 16，原生 DSD 是 DSD 取樣率）。
+    /// 實際送到裝置的取樣率（Hz；DoP 是 DSD 率 ÷ 16，原生 DSD 是 DSD 取樣率）；
+    /// ToDsd 時是轉換器輸出的 DSD 位元率（例：DSD128 是 5644800），不管經 DoP 或原生 DSD。
     quint32 outputRate = 0;
     /// 決定時用的裝置取樣率（NotHigher 時算「<目標> kHz」用）；Off、Dsd 時是空的。
     QList<quint32> deviceRates;
@@ -82,6 +92,11 @@ public:
     virtual QString name() const = 0;
     /// 來源格式 source 在裝置 caps 上要轉成的輸出格式（最高同族取樣率、不超過使用者的上限）。
     /// 這首不轉換（目標不高於來源、裝置能力不明）時回傳 std::nullopt，引擎照原取樣率播。
+    /// 也可以回 DSD 格式（PCM 轉 DSD：rate 0、dsdRate 取 caps.dsdRates 裡的、bits 1、container
+    /// 32）， 這時 process()／drain() 的 out 是 DSD 框（<auralis/dsd.h> 的排法，位元組寫在 out
+    /// 指的記憶體， 框數單位是 DSD 框）；引擎在轉換器之後接 DsdSink
+    /// 送出，音量移到轉換器之前。dsdRate 不在 caps.dsdRates
+    /// 裡時引擎不自動降速，這首照裝置不支援跳過（AC-02-2）。
     virtual std::optional<AudioFormat> outputFormat(const AudioFormat& source,
                                                     const DeviceCaps& caps) = 0;
     /// 準備 input → output 的轉換（output 是 outputFormat() 給的）；之前的濾波狀態丟掉。

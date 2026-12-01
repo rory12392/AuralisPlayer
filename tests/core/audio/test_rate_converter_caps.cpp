@@ -1,9 +1,12 @@
 // 開了裝置才知道能力的後端（ASIO，T-143）：引擎開裝置前問不到能力時，開了之後再問一次，
 // 目標格式不同就在開始播放前以新格式重開一次；之後同一個裝置接著播的曲目不再重開。
+#include "dop_test_sink.h"
 #include "engine_helpers.h"
+#include "fake_dsd_converter.h"
 #include "fake_rate_converter.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <deque>
 
@@ -17,12 +20,16 @@ using auralis::core::PlaybackEngine;
 using auralis::core::ProcessorChainImpl;
 using auralis::test::capsTo192;
 using auralis::test::cd;
+using auralis::test::dsdPatternBytes;
+using auralis::test::FakeDsdConverter;
 using auralis::test::FakeRateConverter;
 using auralis::test::fastCapture;
 using auralis::test::makeNoise;
 using auralis::test::MemorySource;
+using auralis::test::PassthroughDsdSink;
 using auralis::test::pcmFormat;
 using auralis::test::startsWithThenSilence;
+using auralis::test::StatelessDopSink;
 using State = RateConversionStatus::State;
 
 namespace {
@@ -122,6 +129,38 @@ public:
 private:
     DeviceCaps m_caps;
     quint32 m_maxOpenRate;
+    CaptureBackend m_capture;
+    auralis::OutputErrorKind m_kind = auralis::OutputErrorKind::Other;
+};
+
+/// 不回報能力、也不收任何 DSD 格式的裝置（以 DSD 開時回報格式不支援）。
+class NoDsdBackend final : public auralis::IOutputBackend {
+public:
+    NoDsdBackend() : m_capture(fastCapture()) {}
+
+    QString name() const override { return QStringLiteral("不收 DSD"); }
+    auralis::Result<AudioFormat> open(const AudioFormat& requested) override {
+        opened.push_back(requested);
+        if (requested.dsdRate != 0) {
+            m_kind = auralis::OutputErrorKind::FormatNotSupported;
+            return auralis::Error{QStringLiteral("裝置不收這個 DSD 速率"), 0,
+                                  QStringLiteral("open")};
+        }
+        m_kind = auralis::OutputErrorKind::Other;
+        return m_capture.open(requested);
+    }
+    auralis::Result<bool> start(auralis::IRenderSource& source) override {
+        return m_capture.start(source);
+    }
+    void stop() noexcept override { m_capture.stop(); }
+    void close() noexcept override { m_capture.close(); }
+    auralis::OutputErrorKind lastErrorKind() const noexcept override { return m_kind; }
+    std::optional<auralis::OutputError> playbackError() const override { return std::nullopt; }
+    QString signalChange() const override { return {}; }
+
+    std::vector<AudioFormat> opened;
+
+private:
     CaptureBackend m_capture;
     auralis::OutputErrorKind m_kind = auralis::OutputErrorKind::Other;
 };
@@ -246,4 +285,68 @@ TEST_CASE("AC-20-1：以轉換後的格式開不了時退回原取樣率播這�
     CHECK(backend.opened[1] == cd());
     REQUIRE(backend.capture().sessions().size() == 1);
     CHECK(startsWithThenSilence(backend.capture().captured(), a + b));
+}
+
+TEST_CASE("AC-28-4：還沒開過、不知道能力的裝置，PCM 轉 DSD 不先擋，照 DSD 格式直接開（T-158）") {
+    // 像 ASIO 第一次開：開裝置前問不到能力，轉換器照設定輸出 DSD64（不看能力）
+    const bool native = GENERATE(true, false);
+    std::shared_ptr<auralis::DsdSink> sink;
+    if (native) {
+        sink = std::make_shared<PassthroughDsdSink>();
+    } else {
+        sink = std::make_shared<StatelessDopSink>();
+    }
+    ProcessorChainImpl chain;
+    chain.setRateConverter(std::make_shared<FakeDsdConverter>(2822400, true));
+    PlaybackEngine engine(chain);
+    engine.setDsdSink(sink);
+    DeviceCaps caps = capsTo192();
+    caps.dsdRates = {2822400};
+    OpenCapsBackend backend(caps);
+    const qsizetype frames = 4410;
+    auto status =
+        engine.play(std::make_unique<MemorySource>(cd(), makeNoise(cd(), frames, 48)), backend);
+    REQUIRE(status.hasValue());
+    CHECK_FALSE(engine.dsdPathRejected());
+    CHECK(status.value().rate.state == State::ToDsd);
+    CHECK(status.value().rate.outputRate == 2822400);
+    CHECK(status.value().outputFormat.rate == (native ? 0u : 176400u));
+    REQUIRE(waitUntilFinished(engine));
+    engine.stop();
+    // 開裝置前問一次（不知道），以 DSD 開了就不再為了能力重開
+    CHECK(backend.asked == std::vector<bool>{false});
+    REQUIRE(backend.capture().sessions().size() == 1);
+    if (native) {
+        const QByteArray dsd = dsdPatternBytes(frames * 2);
+        CHECK(backend.capture().captured().left(dsd.size()) == dsd);
+    }
+}
+
+TEST_CASE("AC-28-4：不知道能力時照 DSD 開，裝置真的不收該 DSD 速率才照 AC-02-2 回格式不支援") {
+    ProcessorChainImpl chain;
+    chain.setRateConverter(std::make_shared<FakeDsdConverter>(5644800, true));
+    PlaybackEngine engine(chain);
+    engine.setDsdSink(std::make_shared<PassthroughDsdSink>());
+    NoDsdBackend backend;
+    auto status =
+        engine.play(std::make_unique<MemorySource>(cd(), makeNoise(cd(), 4410, 49)), backend);
+    CHECK_FALSE(status.hasValue());
+    CHECK(backend.lastErrorKind() == auralis::OutputErrorKind::FormatNotSupported);
+    REQUIRE(backend.opened.size() == 1);
+    CHECK(backend.opened[0].dsdRate == 5644800);
+}
+
+TEST_CASE("AC-28-4：知道裝置的 PCM 能力而 DSD 速率不在其中時仍不開裝置（T-158 不改這條）") {
+    ProcessorChainImpl chain;
+    chain.setRateConverter(std::make_shared<FakeDsdConverter>(5644800, true));
+    PlaybackEngine engine(chain);
+    engine.setDsdSink(std::make_shared<PassthroughDsdSink>());
+    DeviceCaps caps = capsTo192();
+    caps.dsdRates = {2822400};
+    RejectingBackend backend(caps, 192000);
+    auto status =
+        engine.play(std::make_unique<MemorySource>(cd(), makeNoise(cd(), 4410, 50)), backend);
+    CHECK_FALSE(status.hasValue());
+    CHECK(engine.dsdPathRejected());
+    CHECK(backend.opened.empty());
 }

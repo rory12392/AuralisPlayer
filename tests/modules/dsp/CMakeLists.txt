@@ -10,6 +10,8 @@ add_executable(auralis_dsp_tests
     test_autoeq_import.cpp
     # 升頻接手（T-134）：假的 dsp 升頻外掛是 C 函式表，處理器鏈與通知列也是假的
     test_upsample.cpp
+    # 升頻外掛的狀態訊息上通知列（T-160）
+    test_upsample_status.cpp
     upsample_test_helpers.h
     dsp_test_helpers.h
     preset_test_helpers.h

@@ -56,17 +56,22 @@ static_assert(AURALIS_OUTPUT_BACKEND_API_MIN_SIZE == 80 &&
 static_assert(offsetof(AuralisOutputBackendApi, deviceCaps) == 80 &&
               sizeof(AuralisOutputBackendApi) == 88);
 static_assert(sizeof(AuralisProcessResult) == 24 && offsetof(AuralisProcessResult, consumed) == 8);
-static_assert(sizeof(AuralisDeviceCaps) == 24 && offsetof(AuralisDeviceCaps, rates) == 8);
-static_assert(sizeof(AuralisRateConverterApi) == 72 &&
+static_assert(AURALIS_DEVICE_CAPS_MIN_SIZE == 24 && offsetof(AuralisDeviceCaps, rates) == 8);
+// T-151 在裝置能力最後加了 dsdRates／dsdRateCount（向後相容地加欄位，第一版的 24 位元組不變）
+static_assert(offsetof(AuralisDeviceCaps, dsdRates) == 24 &&
+              offsetof(AuralisDeviceCaps, dsdRateCount) == 32 && sizeof(AuralisDeviceCaps) == 40);
+static_assert(AURALIS_RATE_CONVERTER_API_MIN_SIZE == 72 &&
               offsetof(AuralisRateConverterApi, outputFormat) == 8 &&
               offsetof(AuralisRateConverterApi, lastError) == 64);
+// T-160 在轉換表最後加了 statusMessage（向後相容地加欄位，第一版的 72 位元組不變）
+static_assert(offsetof(AuralisRateConverterApi, statusMessage) == 72 &&
+              sizeof(AuralisRateConverterApi) == 80);
 static_assert(sizeof(AuralisDspProcessorApi) == 48);
 static_assert(sizeof(AuralisDspPluginApi) == 24);
 
 // 第一版的最小大小就是目前的大小（之後加欄位時 sizeof 變大、MIN_SIZE 不變）
 static_assert(AURALIS_PLUGIN_INFO_MIN_SIZE == sizeof(AuralisPluginInfo));
 static_assert(AURALIS_OUTPUT_PLUGIN_API_MIN_SIZE == sizeof(AuralisOutputPluginApi));
-static_assert(AURALIS_RATE_CONVERTER_API_MIN_SIZE == sizeof(AuralisRateConverterApi));
 static_assert(AURALIS_DSP_PLUGIN_API_MIN_SIZE == sizeof(AuralisDspPluginApi));
 
 /// 模擬「之後的版本在最後加了一個欄位」的結構：舊主程式只認得前面的欄位。
@@ -108,6 +113,18 @@ TEST_CASE("AC-20-0：ABI 2 第一版的後端表（沒有 deviceCaps）照樣夠
     CHECK_FALSE(AURALIS_HAS_FIELD(&api, AuralisOutputBackendApi, deviceCaps));
     api.structSize = sizeof(AuralisOutputBackendApi);
     CHECK(AURALIS_HAS_FIELD(&api, AuralisOutputBackendApi, deviceCaps));
+}
+
+TEST_CASE("AC-28-4：第一版的裝置能力（沒有 dsdRates）照樣夠大，只是 DSD 速率當成沒有") {
+    const uint32_t rates[] = {44100, 176400};
+    const uint32_t dsd[] = {2822400};
+    AuralisDeviceCaps caps{AURALIS_DEVICE_CAPS_MIN_SIZE, rates, 2u, 24u, 0u, dsd, 1u};
+    CHECK(caps.structSize >= AURALIS_DEVICE_CAPS_MIN_SIZE);
+    CHECK(AURALIS_HAS_FIELD(&caps, AuralisDeviceCaps, maxBits));
+    CHECK_FALSE(AURALIS_HAS_FIELD(&caps, AuralisDeviceCaps, dsdRates));
+    CHECK_FALSE(AURALIS_HAS_FIELD(&caps, AuralisDeviceCaps, dsdRateCount));
+    caps.structSize = sizeof(AuralisDeviceCaps);
+    CHECK(AURALIS_HAS_FIELD(&caps, AuralisDeviceCaps, dsdRateCount));
 }
 
 TEST_CASE("AC-20-0：structSize 比主程式大的新版結構，主程式照舊讀認得的欄位") {

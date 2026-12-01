@@ -20,7 +20,7 @@ set(AURALIS_PRIVATE_PLUGINS_DIR "" CACHE PATH "研究用外掛的資料夾（rep
 include(cmake/AuralisPrivatePlugins.cmake)
 auralis_check_private_plugins_allowed()
 
-project(AuralisPlayer VERSION 1.2.0 DESCRIPTION "Windows 桌面音樂播放器" LANGUAGES CXX)
+project(AuralisPlayer VERSION 1.3.0 DESCRIPTION "Windows 桌面音樂播放器" LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

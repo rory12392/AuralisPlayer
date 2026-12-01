@@ -1,5 +1,6 @@
 // dsp 外掛的取樣率轉換表 → 核心的 RateConverter（T-134，AC-20-0、AC-20-1）。
 // 只換介面：外掛的格式與錯誤碼原樣轉成核心的型別；唯一多做的是先濾掉高於使用者上限的裝置取樣率。
+// T-154（US-28）：裝置的 DSD 速率也交給外掛（PCM 轉 DSD），外掛可以回 DSD 格式。
 #include "plugin_rate_converter.h"
 
 #include <utility>
@@ -31,6 +32,9 @@ AudioFormat fromC(const AuralisAudioFormat& c) {
     format.dsdRate = c.dsdRate;
     return format;
 }
+
+/// 交給外掛的最高 DSD 位元率：DSD512。
+constexpr quint32 kMaxDsdRate = 22579200;
 
 QString fromUtf8(const char* text) {
     return text != nullptr ? QString::fromUtf8(text) : QString();
@@ -73,6 +77,12 @@ std::optional<AudioFormat> PluginRateConverter::outputFormat(const AudioFormat& 
     cCaps.rates = rates.empty() ? nullptr : rates.data();
     cCaps.rateCount = static_cast<uint32_t>(rates.size());
     cCaps.maxBits = caps.maxBits;
+    // DSD 速率不受上限取樣率影響（上限只管 PCM，AC-28-4）；核心交來的已經是裝置收得下的，
+    // DSD512 只有裝置回報有時才在清單裡，再高的不交（Rory 2026-11-29）
+    const QList<quint32> allowedDsd = ratesUpTo(caps.dsdRates, kMaxDsdRate);
+    const std::vector<uint32_t> dsdRates(allowedDsd.begin(), allowedDsd.end());
+    cCaps.dsdRates = dsdRates.empty() ? nullptr : dsdRates.data();
+    cCaps.dsdRateCount = static_cast<uint32_t>(dsdRates.size());
     const AuralisAudioFormat cSource = toC(source);
     AuralisAudioFormat output{};
     output.structSize = sizeof(AuralisAudioFormat);

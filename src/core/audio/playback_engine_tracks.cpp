@@ -38,9 +38,13 @@ PlaybackEngine::Position PlaybackEngine::position() const {
 
 bool PlaybackEngine::prefill(const std::function<bool()>& cancelled) {
     bool more = true;
+    m_prefill = Prefill::Filling;
     // 開始播放的要求被取代時停在區塊之間，不再讀檔（play() 接著停止並回報取消）
-    while (more && canProduce() && !(cancelled && cancelled())) {
+    while (more && m_prefill == Prefill::Filling && canProduce() && !(cancelled && cancelled())) {
         more = produceChunk();
+    }
+    if (m_prefill == Prefill::Filling) {
+        m_prefill = Prefill::Off;
     }
     if (!more) {
         finishDecoding(m_error);
@@ -72,21 +76,38 @@ void PlaybackEngine::prefetchNext() {
 
 bool PlaybackEngine::advanceSource() {
     prefetchNext();
+    // 預填中要 drain：後端還沒在送，尾巴可能比緩衝剩下的空間長（長延遲），交給解碼執行緒
+    const auto deferDrain = [this] {
+        if (m_prefill != Prefill::Filling) {
+            return false;
+        }
+        m_prefill = Prefill::EndReached;
+        return true;
+    };
     if (!m_next) {
         // 播完了：推出轉換器裡剩下的樣本（曲尾的群延遲）再結束
         if (m_converting) {
+            if (deferDrain()) {
+                return true;
+            }
             drainConverter();
         }
         return false;
     }
     const AudioFormat format = m_next->source->format();
-    const bool dsd = m_activeDsdSink || DsdFormat::from(format).isValid();
-    // 同一個裝置接著播：DSD 看來源格式；PCM 看決定好的輸出格式（經轉換器時來源可以不同）
+    // DSD 路徑：DSD 曲目（音源是 DSD）；調變成 DSD 的 PCM 曲目照 PCM（經轉換器）接續
+    const bool dsd = (m_activeDsdSink && !m_converting) || DsdFormat::from(format).isValid();
+    // 同一個裝置接著播：DSD 看來源格式；PCM 看決定好的輸出格式（經轉換器時來源可以不同；
+    // 調變成 DSD 時比轉換器輸出的 DSD 格式）
     const bool sameDevice =
-        dsd ? format == m_status.sourceFormat : m_nextPlan.output == m_status.outputFormat;
+        dsd ? format == m_status.sourceFormat
+            : m_nextPlan.output == (m_activeDsdSink ? m_dsdOutput : m_status.outputFormat);
     // 同輸出格式、同來源格式、都經轉換器：保留濾波狀態直接接續（無縫，AC-20-4）
     const bool keepConverter =
         sameDevice && m_converting && m_nextPlan.convert && format == m_status.sourceFormat;
+    if (m_converting && !keepConverter && deferDrain()) {
+        return true;
+    }
     if (m_converting && !keepConverter && !drainConverter()) {
         return true; // 出錯（等上層重開）或要求停止
     }
@@ -143,7 +164,7 @@ Result<bool> PlaybackEngine::beginTrack(EngineTrack track) {
         }
         // 從中間開始時，位置一開始就是 offset（從區段起點算）；經轉換器時第一個樣本晚
         // latencyFrames() 才出現在輸出裡
-        const qint64 latency = m_converting ? m_converter->latencyFrames() : 0;
+        const qint64 latency = converterLatency();
         m_marks.push_back(
             TrackMark{track.token, m_writtenFrames - toOutputFrames(offset) + latency});
     }
@@ -227,8 +248,9 @@ bool PlaybackEngine::handleSeek() {
         anyActive = anyActive || processor->isActive();
     }
     const qint64 preroll = framesPerSecond(m_status.sourceFormat) * kRedoPrerollMs / 1000;
-    const qint64 from =
-        anyActive && !m_activeDsdSink ? std::max(m_trackStart, target - preroll) : target;
+    const qint64 from = anyActive && !(m_activeDsdSink && !m_converting)
+                            ? std::max(m_trackStart, target - preroll)
+                            : target;
     auto sought = m_source->seek(from);
     // 空跑失敗時 prerollProcessors 已記下原因
     if (!sought || (from < target && !prerollProcessors(from, target))) {
@@ -241,6 +263,8 @@ bool PlaybackEngine::handleSeek() {
         return false;
     }
     m_reopenPending = false;
+    // 預填時解到曲尾、還沒 drain：音源已經移到新位置，不再換曲
+    m_prefill = Prefill::Off;
     // 重做的交叉淡化還沒做完時放棄：舊資料是跳轉前的位置
     m_fadeFrames = 0;
     if (m_converting) {
@@ -257,7 +281,7 @@ bool PlaybackEngine::handleSeek() {
         // 緩衝是空的，送出的框數不會再變：從這裡重新對齊寫入位置與標記
         const std::lock_guard lock(m_stateMutex);
         const qint64 rendered = m_renderedFrames.load(std::memory_order_relaxed);
-        const qint64 latency = m_converting ? m_converter->latencyFrames() : 0;
+        const qint64 latency = converterLatency();
         m_marks.assign(1, TrackMark{m_seekToken.load(std::memory_order_relaxed),
                                     rendered - toOutputFrames(frame) + latency});
         m_writtenFrames = rendered;

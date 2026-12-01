@@ -24,6 +24,22 @@ qt_add_qml_module(AuralisPlayer
     QML_FILES Main.qml
 )
 
+# 離線算圖（AC-26-2）只有開發建置有：發佈設定（AURALIS_DEV_BUILD=OFF）不編進來，--render 不是認得的
+# 選項（boundary.offline_render_dev_only）
+if(AURALIS_DEV_BUILD)
+    target_sources(AuralisPlayer PRIVATE
+        offline_backend.cpp
+        offline_backend.h
+        offline_file.cpp
+        offline_file.h
+        offline_paths.cpp
+        offline_paths.h
+        offline_render.cpp
+        offline_render.h
+    )
+    target_compile_definitions(AuralisPlayer PRIVATE AURALIS_DEV_BUILD)
+endif()
+
 target_compile_definitions(AuralisPlayer PRIVATE AURALIS_VERSION="${PROJECT_VERSION}")
 if(AURALIS_DEV_UI)
     target_compile_definitions(AuralisPlayer PRIVATE AURALIS_DEV_UI)

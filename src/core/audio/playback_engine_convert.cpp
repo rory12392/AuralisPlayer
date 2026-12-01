@@ -17,6 +17,8 @@ namespace {
 constexpr qint64 kConvertMargin = 256;
 /// DSD 轉 PCM 的輸出經的處理器只建權重大於 ReplayGain（100）的：DSD 不套用 ReplayGain。
 constexpr int kDsdPcmMinOrder = 101;
+/// PCM 轉 DSD 時問包裝器的 DSD 位元率：DSD64、DSD128、DSD256、DSD512。
+constexpr quint32 kDsdRates[] = {2822400, 5644800, 11289600, 22579200};
 
 /// 取樣率的 kHz 文字：44100 → 44.1、352800 → 352.8、96000 → 96。
 QString khz(quint32 rate) {
@@ -33,6 +35,67 @@ void PlaybackEngine::queryDeviceCaps(IOutputBackend& backend, quint16 channels) 
     if (auto* source = dynamic_cast<DeviceCapsSource*>(&backend)) {
         m_caps = source->deviceCaps(channels);
     }
+    // DSD 速率換成「經目前的包裝器收得下的」（PCM 轉 DSD 用）：DoP 看包成的 PCM 取樣率在不在
+    // rates 裡，原生 DSD 看後端回報的。轉 PCM、沒有包裝器、會改動訊號的路徑（共享模式）時不收
+    const QList<quint32> native = m_caps.dsdRates;
+    m_caps.dsdRates.clear();
+    if (!m_dsdSink || m_dsdSink->convertsToPcm() || !backend.signalChange().isEmpty()) {
+        return;
+    }
+    for (const quint32 rate : kDsdRates) {
+        auto opened = m_dsdSink->open(DsdFormat{rate, channels});
+        if (!opened) {
+            continue;
+        }
+        const AudioFormat& wrapped = opened.value();
+        const bool accepted = wrapped.dsdRate != 0
+                                  ? native.contains(rate)
+                                  : m_caps.rates.contains(wrapped.rate) &&
+                                        (m_caps.maxBits == 0 || m_caps.maxBits >= wrapped.bits);
+        if (accepted) {
+            m_caps.dsdRates.append(rate);
+        }
+    }
+}
+
+Result<bool> PlaybackEngine::checkDsdOutput(const AudioFormat& output,
+                                            const IOutputBackend& backend) {
+    // 轉換器輸出 DSD 時：裝置收不下就照 AC-02-2 跳過這首（不自動降速），也不把調變過的 DSD 再轉回
+    // PCM；DoP、原生 DSD 遇到會改動訊號的路徑由 checkDsdPath 擋
+    const auto reject = [this](const QString& message) -> Result<bool> {
+        m_dsdPathRejected = true;
+        return Error{message, 0, QStringLiteral("PlaybackEngine::play")};
+    };
+    if (!m_dsdSink) {
+        return reject(QCoreApplication::translate(
+            "PlaybackEngine", "沒有 DSD 包裝器（進階輸出模組未啟用），無法送出 PCM 轉 DSD"));
+    }
+    if (m_dsdSink->convertsToPcm()) {
+        return reject(QCoreApplication::translate(
+            "PlaybackEngine",
+            "PCM 轉 DSD 要以 DoP 或原生 DSD 送出，請把 DSD 輸出改成 DoP 或原生 DSD"));
+    }
+    if (auto checked = checkDsdPath(backend); !checked) {
+        return checked;
+    }
+    // 後端什麼能力都沒回報（ASIO 這次執行還沒開過、舊外掛）是不知道、不是不收：照 DSD 格式開，
+    // 裝置真的不收時由開裝置的 FormatNotSupported 照 AC-02-2 跳過（T-158）
+    if (!m_caps.dsdRates.contains(output.dsdRate) && !m_caps.rates.isEmpty()) {
+        return reject(QCoreApplication::translate("PlaybackEngine", "裝置不支援 DSD%1")
+                          .arg(DsdFormat::from(output).multiplier()));
+    }
+    return true;
+}
+
+qint64 PlaybackEngine::converterLatency() const noexcept {
+    if (!m_converting) {
+        return 0;
+    }
+    // 調變成 DSD 時延遲是 DSD 框，換成緩衝裡的框（DoP 一個 DSD 框包成兩框）
+    const qint64 latency = m_converter->latencyFrames();
+    return m_activeDsdSink ? latency * framesPerSecond(m_status.outputFormat) /
+                                 std::max<qint64>(1, framesPerSecond(m_dsdOutput))
+                           : latency;
 }
 
 PlaybackEngine::OutputPlan PlaybackEngine::planOutput(const AudioFormat& source) {
@@ -43,15 +106,24 @@ PlaybackEngine::OutputPlan PlaybackEngine::planOutput(const AudioFormat& source)
     }
     plan.state = RateConversionStatus::State::NotHigher;
     const std::optional<AudioFormat> out = m_converter->outputFormat(source, m_caps);
-    // 轉換器只能改取樣率與位元深度：聲道不同、不是 PCM、沒有比來源高的不採用
+    // 轉換器只能改取樣率與位元深度，或調變成 DSD：聲道不同、PCM 沒有比來源高的不採用
     // 這次播放中以這個格式開不了裝置的也不採用（openOutput 退回原取樣率）
-    if (!out || !out->isValid() || out->dsdRate != 0 || out->channels != source.channels ||
-        out->rate <= source.rate || *out == m_rejectedOutput) {
+    if (!out || !out->isValid() || out->channels != source.channels || *out == m_rejectedOutput) {
         return plan;
+    }
+    if (out->dsdRate != 0) {
+        // PCM 轉 DSD：DSD 框的排法（rate 0、bits 1、container 32）；送不送得出由 openOutput 判斷
+        if (out->rate != 0 || out->bits != 1 || out->container != 32) {
+            return plan;
+        }
+        plan.state = RateConversionStatus::State::ToDsd;
+    } else if (out->rate <= source.rate) {
+        return plan;
+    } else {
+        plan.state = RateConversionStatus::State::Converting;
     }
     plan.output = *out;
     plan.convert = true;
-    plan.state = RateConversionStatus::State::Converting;
     return plan;
 }
 
@@ -61,12 +133,21 @@ bool PlaybackEngine::startConverter(const AudioFormat& input, const AudioFormat&
         failConverter(prepared.error().message);
         return false;
     }
-    // 播放中 process 不配置：輸出的緩衝在這裡配好（一個來源區塊轉出來的量加上餘量）
-    m_convertCapacity =
-        kChunkFrames * output.rate / std::max<quint32>(1, input.rate) + 1 + kConvertMargin;
+    // 播放中 process 不配置：輸出的緩衝在這裡配好（一個來源區塊轉出來的量加上餘量）。
+    // DSD 輸出以 DSD 框計（每聲道 4 位元組，放得進同樣框數的浮點緩衝）
+    m_convertCapacity = kChunkFrames * framesPerSecond(output) / std::max<quint32>(1, input.rate) +
+                        1 + kConvertMargin;
     m_convertBuffer.assign(static_cast<std::size_t>(m_convertCapacity * output.channels), 0.0);
     m_convertBytes.assign(static_cast<std::size_t>(m_convertCapacity * output.bytesPerFrame()),
                           std::byte{0});
+    if (output.dsdRate != 0 && m_activeDsdSink && m_outputFrameBytes > 0) {
+        // 同一個裝置接續、來源取樣率不同：包裝器的緩衝跟著一次轉出的框數放大（開裝置時另外配）
+        const auto need = static_cast<std::size_t>(
+            m_activeDsdSink->maxOutputFrames(m_convertCapacity) * m_outputFrameBytes);
+        if (m_dsdBuffer.size() < need) {
+            m_dsdBuffer.assign(need, std::byte{0});
+        }
+    }
     if (m_floatBuffer.size() < static_cast<std::size_t>(kChunkFrames * input.channels)) {
         m_floatBuffer.assign(static_cast<std::size_t>(kChunkFrames * input.channels), 0.0);
     }
@@ -118,12 +199,20 @@ bool PlaybackEngine::writeConverted(qint64 frames) {
         return true;
     }
     const AudioFormat& format = m_status.outputFormat;
-    // 等緩衝有一次寫出的空間（一個來源區塊可能分幾次轉出來）
-    while (m_ring->writable() < static_cast<std::size_t>(frames * m_outputFrameBytes)) {
+    // 等緩衝有一次寫出的空間（一個來源區塊可能分幾次轉出來；DSD 是包裝後的框數）
+    const qint64 ringFrames = m_activeDsdSink ? m_activeDsdSink->maxOutputFrames(frames) : frames;
+    while (m_ring->writable() < static_cast<std::size_t>(ringFrames * m_outputFrameBytes)) {
         if (m_stopDecoding.load(std::memory_order_acquire)) {
             return false;
         }
         std::this_thread::sleep_for(kFullWait);
+    }
+    if (m_activeDsdSink) {
+        // 轉換器輸出 DSD 框：經包裝器（DoP、原生 DSD）寫進緩衝；音量已在轉換器之前，不抖動
+        const qint64 out = m_activeDsdSink->convert(
+            reinterpret_cast<const std::byte*>(m_convertBuffer.data()), frames, m_dsdBuffer.data());
+        writeToRing(m_dsdBuffer.data(), out);
+        return true;
     }
     if (m_volume.isMuted()) {
         // 0%：數位靜音（全 0，不加抖動）
@@ -163,9 +252,14 @@ void PlaybackEngine::applyPlan(Status& status, const OutputPlan& plan) const {
         plan.state == RateConversionStatus::State::NotHigher) {
         rate.deviceRates = m_caps.rates;
     }
-    status.rate = rate;
     status.rateReason.clear();
-    if (plan.convert) {
+    if (plan.state == RateConversionStatus::State::ToDsd) {
+        // 經 DoP 或原生 DSD 都回報調變出來的 DSD 位元率
+        rate.outputRate = plan.output.dsdRate;
+        status.rateReason = QCoreApplication::translate("PlaybackEngine", "PCM 轉 DSD（調變）");
+    }
+    status.rate = rate;
+    if (plan.convert && plan.state != RateConversionStatus::State::ToDsd) {
         status.rateReason = QCoreApplication::translate("PlaybackEngine", "升頻 %1 → %2 kHz")
                                 .arg(khz(status.sourceFormat.rate), khz(plan.output.rate));
     }

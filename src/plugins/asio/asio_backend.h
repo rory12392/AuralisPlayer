@@ -49,7 +49,8 @@ public:
     void close() noexcept override;
     OutputErrorKind lastErrorKind() const noexcept override { return m_lastErrorKind; }
     std::optional<OutputError> playbackError() const override;
-    /// 開啟中的驅動接受的 PCM 取樣率（44.1–768 kHz）與樣本格式的位元數；聲道數不影響 ASIO 的結果。
+    /// 開啟中的驅動接受的 PCM 取樣率（44.1–768 kHz）與樣本格式的位元數，以及原生 DSD 設得上的
+    /// DSD 位元率（DSD64–512）；聲道數不影響 ASIO 的結果。
     DeviceCaps deviceCaps(quint16 channels) override;
 
     /// 以下由驅動的回呼轉進來（驅動的執行緒）。即時路徑：不配置、不加鎖、不 I/O、不呼叫 Qt。
@@ -64,6 +65,8 @@ private:
     Result<AudioFormat> openDriver(const AudioFormat& requested);
     /// open 時（驅動已 init、還是 PCM 狀態）問一次驅動的能力，記在 m_caps。
     void readCaps();
+    /// readCaps 的一部分：暫時切原生 DSD，問 DSD64–512 設不設得上，再切回 PCM。
+    void readNativeDsdRates();
     /// 切原生 DSD 並設 DSD 位元率、確認聲道格式是 DSDInt8MSB1；任一步失敗就切回 PCM 回傳 false。
     bool tryNativeDsd(quint32 dsdRate, long channels);
     /// 半緩衝的靜音：PCM 是 0，原生 DSD 是靜音碼 0x69，DoP 是 0x69 包成的 DoP 封包（AC-04-6）。

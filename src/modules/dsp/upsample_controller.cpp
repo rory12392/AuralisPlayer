@@ -3,6 +3,7 @@
 #include "plugin_rate_converter.h"
 
 #include <auralis/audio_processor.h>
+#include <auralis/dsd.h>
 #include <auralis/module_settings.h>
 #include <auralis/navigator.h>
 #include <auralis/notifier.h>
@@ -91,6 +92,7 @@ UpsampleController::UpsampleController(ModuleSettings& settings, PlaybackService
     connect(&playback, &PlaybackService::rateConversionChanged, this,
             &UpsampleController::onRateConversion);
     connect(&playback, &PlaybackService::rateConverterFailed, this, &UpsampleController::onFailed);
+    connect(&playback, &PlaybackService::positionChanged, this, &UpsampleController::onPosition);
     restart(std::move(plugins));
 }
 
@@ -132,6 +134,8 @@ void UpsampleController::apply() {
     }
     m_appliedId = id;
     m_appliedMaxRate = m_maxRate;
+    // 換了外掛或重新開啟：外掛還是同一句時再說一次
+    m_pluginStatus.clear();
     if (plugin == nullptr) {
         m_processors.setRateConverter(nullptr);
         return;
@@ -238,6 +242,13 @@ QString UpsampleController::status(bool prefix) const {
             .arg(formatKHz(notHigherTarget(m_status.sourceRate, m_status.deviceRates, m_maxRate)));
     case RateConversionStatus::State::Dsd:
         return tr("目前這首不升頻：DSD 曲目不升頻");
+    case RateConversionStatus::State::ToDsd: {
+        // outputRate 是 DSD 位元率（經 DoP 也一樣），寫成 DSD64／128／256／512（AC-28-5）
+        const QString change = tr("%1 kHz → DSD%2")
+                                   .arg(formatKHz(m_status.sourceRate))
+                                   .arg(DsdFormat{m_status.outputRate, 0}.multiplier());
+        return prefix ? tr("目前這首 %1（調變）").arg(change) : change;
+    }
     case RateConversionStatus::State::Off:
         break;
     }
@@ -253,11 +264,45 @@ QString UpsampleController::panelStatusText() const {
 }
 
 void UpsampleController::onRateConversion(const RateConversionStatus& status) {
+    // 建立轉換器後、換曲與停止時都會來這裡：外掛在 create 時就退回 CPU 的話這時讀到
+    readPluginStatus();
     if (status == m_status) {
         return;
     }
     m_status = status;
     emit changed();
+}
+
+void UpsampleController::onPosition(qint64 positionMs) {
+    // 位置每 50 毫秒一次；外掛的狀態變化延遲一秒顯示就夠
+    const qint64 second = positionMs / 1000;
+    if (second == m_statusSecond) {
+        return;
+    }
+    m_statusSecond = second;
+    readPluginStatus();
+}
+
+void UpsampleController::readPluginStatus() {
+    const UpsamplePlugin* plugin = enabled() ? active() : nullptr;
+    if (plugin == nullptr ||
+        !AURALIS_HAS_FIELD(plugin->api, AuralisRateConverterApi, statusMessage) ||
+        plugin->api->statusMessage == nullptr) {
+        return;
+    }
+    const char* text = plugin->api->statusMessage();
+    const QString message = text != nullptr ? QString::fromUtf8(text) : QString();
+    if (message == m_pluginStatus) {
+        return;
+    }
+    m_pluginStatus = message;
+    if (message.isEmpty()) {
+        return;
+    }
+    qCInfo(lcDspUpsample).noquote() << "升頻外掛「" + plugin->id + "」的狀態：" + message;
+    if (m_notifier != nullptr) {
+        m_notifier->notify(tr("升頻外掛：%1").arg(message));
+    }
 }
 
 void UpsampleController::onFailed(const QString& reason) {

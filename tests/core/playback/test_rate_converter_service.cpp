@@ -2,6 +2,8 @@
 // 丟掉緩衝裡還沒播的部分、從目前位置以原取樣率重開裝置，之後逐位元相同（同 AC-02-1）。
 #include "output_fixture.h"
 
+#include "../audio/dop_test_sink.h"
+#include "../audio/fake_dsd_converter.h"
 #include "../audio/fake_rate_converter.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -104,6 +106,24 @@ TEST_CASE("AC-20-1：播放中開啟轉換器，從目前位置以升頻後的�
     CHECK(f.sessions()[1].format.rate == 176400);
     f.service.stop();
     CHECK(f.service.rateConversion().state == RateState::Off);
+}
+
+TEST_CASE("AC-28-5：調變成 DSD 時狀態是 ToDsd、非位元完美；關閉時回到原取樣率的 PCM") {
+    ConverterFixture f;
+    f.outputs.setDsdSink(std::make_shared<auralis::test::StatelessDopSink>());
+    f.processors.setRateConverter(std::make_shared<auralis::test::FakeDsdConverter>(2822400));
+    f.service.playFrom({f.track}, 0);
+    REQUIRE(f.drive([&] { return f.service.positionMs() >= 500; }));
+    CHECK(f.service.rateConversion().state == RateState::ToDsd);
+    CHECK(f.service.rateConversion().outputRate == 2822400);
+    CHECK(f.service.outputStatus().deviceFormat.rate == 176400); // DoP：DSD64 ÷ 16
+    CHECK_FALSE(f.service.outputStatus().bitPerfect);
+    f.processors.setRateConverter(nullptr);
+    REQUIRE(f.drive([&] { return f.sessions().size() == 2; }));
+    CHECK(f.service.rateConversion().state == RateState::Off);
+    CHECK(f.service.outputStatus().bitPerfect);
+    REQUIRE(f.drive([&] { return f.service.state() == State::Stopped; }));
+    CHECK(resumedBitPerfect(f.sessions()[1], f.pcm) >= 0);
 }
 
 TEST_CASE("AC-20-1：暫停時保留這首的轉換狀態，處理說明照處理順序") {

@@ -120,6 +120,9 @@ typedef struct AuralisOutputBackendApi {
      *  rateCount 為 0。只回報已經開啟的裝置：不為了問能力另外初始化驅動
      *  （有的驅動後開的會接手裝置）。主程式在 open 之前與之後各可能問一次；
      *  開了才知道、而且目標格式不同時主程式會重開一次。
+     *  caps 有 dsdRates 欄位時（AURALIS_HAS_FIELD）另寫後端以原生 DSD 收得下的 DSD 位元率
+     *  （DoP 由主程式依 rates 換算，後端不用算；T-157），陣列同 rates 由後端持有；
+     *  不知道或不支援原生 DSD 時 dsdRateCount 為 0，沒寫的主程式也當成不知道。
      *  舊外掛的 structSize 不含這個欄位，主程式當成不知道（照原取樣率播）。 */
     AuralisResult(AURALIS_CALL* deviceCaps)(AuralisOutputBackend* backend, uint16_t channels,
                                             AuralisDeviceCaps* caps);

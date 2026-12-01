@@ -33,6 +33,8 @@ public:
     bool dsdSupported = true;
     /// 切到 DSD 後聲道格式是否變成 DSDInt8MSB1（假裝驅動切了格式卻沒改聲道格式時設 false）。
     bool dsdChannelType = true;
+    /// DSD 狀態下 setSampleRate 不接受的 DSD 位元率（canSampleRate 不受影響：PCM 狀態照樣回 OK）。
+    std::set<long> unsupportedDsdRates;
 
     // ---- 記錄 ----
     double rate = 44100;
@@ -42,6 +44,8 @@ public:
     bool buffersAlive = false;
     int releases = 0;
     int setRateCalls = 0;
+    /// PCM 狀態下的 setSampleRate 次數。
+    int pcmSetRateCalls = 0;
     bool dsdIo = false;          // 目前是否在 DSD 格式
     std::vector<long> ioFormats; // 每次成功的 kAsioSetIoFormat（kASIOPCMFormat／kASIODSDFormat）
     double createdRate = 0;      // 建立緩衝時的取樣率（DSD 時是位元率）
@@ -117,8 +121,14 @@ public:
     ASIOError setSampleRate(ASIOSampleRate r) override {
         note();
         ++setRateCalls;
+        if (!dsdIo) {
+            ++pcmSetRateCalls;
+        }
         if (!dsdIo && r > 1000000) {
             return ASE_NoClock; // Spring 3：PCM 狀態設 DSD 位元率回 ASE_NoClock（T-30）
+        }
+        if (dsdIo && unsupportedDsdRates.count(static_cast<long>(r))) {
+            return ASE_NoClock;
         }
         rate = r;
         return ASE_OK;

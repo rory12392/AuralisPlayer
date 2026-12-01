@@ -12,6 +12,7 @@ bool PlaybackEngine::redoNeedsRestart() const {
     const std::lock_guard lock(m_stateMutex);
     // DSD 曲目只有轉 PCM 時能調音量（DoP、原生 DSD 不經處理器），用它分辨轉 PCM
     return m_status.rate.state == RateConversionStatus::State::Converting ||
+           m_status.rate.state == RateConversionStatus::State::ToDsd ||
            (m_status.sourceFormat.dsdRate != 0 && m_status.volumeAvailable);
 }
 

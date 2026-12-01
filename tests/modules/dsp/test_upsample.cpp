@@ -87,6 +87,44 @@ TEST_CASE("AC-20-1：上限高於裝置能力時用裝置的最高同族取樣�
     CHECK_FALSE(capped.outputFormat(pcm(44100), DeviceCaps{}).has_value());
 }
 
+TEST_CASE("AC-28-4：包裝器把裝置的 DSD 速率交給外掛；上限取樣率只濾 PCM 速率") {
+    fakeUpsampler().reset();
+    const QList<quint32> dsd{2822400, 5644800, 11289600};
+    PluginRateConverter low(fakeUpsamplerApi(), QStringLiteral("假"), 192000);
+    low.outputFormat(pcm(44100), DeviceCaps{kAllRates, 32, dsd});
+    // 新版的結構（有 dsdRates）：外掛用 AURALIS_HAS_FIELD 讀得到
+    CHECK(fakeUpsampler().lastCapsSize == sizeof(AuralisDeviceCaps));
+    CHECK(fakeUpsampler().lastRates.size() == 6);
+    CHECK(fakeUpsampler().lastDsdRates == std::vector<uint32_t>{2822400, 5644800, 11289600});
+    // 不知道或「轉 PCM」時是空的
+    low.outputFormat(pcm(44100), DeviceCaps{kAllRates, 32, {}});
+    CHECK(fakeUpsampler().lastDsdRates.empty());
+}
+
+TEST_CASE("AC-28-4：DSD 速率到 DSD256；DSD512 只有裝置回報有時才交，再高的不交") {
+    fakeUpsampler().reset();
+    PluginRateConverter wrapper(fakeUpsamplerApi(), QStringLiteral("假"), 384000);
+    wrapper.outputFormat(pcm(44100), DeviceCaps{kAllRates, 32, {2822400, 5644800, 11289600}});
+    REQUIRE_FALSE(fakeUpsampler().lastDsdRates.empty());
+    CHECK(fakeUpsampler().lastDsdRates.back() == 11289600);
+    wrapper.outputFormat(pcm(44100),
+                         DeviceCaps{kAllRates, 32, {2822400, 11289600, 22579200, 45158400}});
+    CHECK(fakeUpsampler().lastDsdRates == std::vector<uint32_t>{2822400, 11289600, 22579200});
+}
+
+TEST_CASE("AC-28-4：外掛回 DSD 格式時包裝器原樣交給核心") {
+    fakeUpsampler().reset();
+    fakeUpsampler().outputDsd = true;
+    PluginRateConverter wrapper(fakeUpsamplerApi(), QStringLiteral("假"), 384000);
+    const auto out = wrapper.outputFormat(pcm(44100), DeviceCaps{kAllRates, 32, {5644800}});
+    REQUIRE(out.has_value());
+    CHECK(out->rate == 0);
+    CHECK(out->dsdRate == 5644800);
+    CHECK(out->bits == 1);
+    CHECK(out->container == 32);
+    CHECK(out->channels == 2);
+}
+
 TEST_CASE("AC-20-0：包裝器把 prepare、process、drain、reset 轉給外掛；建立失敗時帶外掛的原因") {
     fakeUpsampler().reset();
     {
@@ -272,6 +310,25 @@ TEST_CASE("AC-20-3：狀態行依目前這首寫升頻、不升頻的原因；�
     emit s.playback.rateConversionChanged(conversion(State::Off, 0, 0));
     CHECK(s.up->statusText().isEmpty());
     CHECK(s.up->panelStatusText().isEmpty());
+}
+
+TEST_CASE("AC-28-5：PCM 轉 DSD 時狀態行寫「→ DSD128（調變）」，面板不寫「目前這首」與「調變」") {
+    using State = RateConversionStatus::State;
+    PresetEnv env;
+    UpsampleSession s(env, {officialPlugin()});
+    s.up->setEnabled(true);
+    emit s.playback.rateConversionChanged(conversion(State::ToDsd, 44100, 5644800));
+    CHECK(s.up->statusText() == QStringLiteral("目前這首 44.1 kHz → DSD128（調變）"));
+    CHECK(s.up->panelStatusText() == QStringLiteral("44.1 kHz → DSD128"));
+    emit s.playback.rateConversionChanged(conversion(State::ToDsd, 48000, 2822400));
+    CHECK(s.up->panelStatusText() == QStringLiteral("48 kHz → DSD64"));
+    emit s.playback.rateConversionChanged(conversion(State::ToDsd, 96000, 11289600));
+    CHECK(s.up->panelStatusText() == QStringLiteral("96 kHz → DSD256"));
+    emit s.playback.rateConversionChanged(conversion(State::ToDsd, 44100, 22579200));
+    CHECK(s.up->statusText() == QStringLiteral("目前這首 44.1 kHz → DSD512（調變）"));
+    // 關閉時照 AC-20-3：核心回到 Off
+    emit s.playback.rateConversionChanged(conversion(State::Off, 0, 0));
+    CHECK(s.up->statusText().isEmpty());
 }
 
 TEST_CASE("AC-20-1：「不高於來源」的目標是裝置與上限允許的最高同族取樣率") {

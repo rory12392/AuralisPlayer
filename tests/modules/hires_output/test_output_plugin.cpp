@@ -150,6 +150,9 @@ std::array<uint32_t, 3> g_rates{44100, 88200, 176400};
 bool g_capsOpen = false;
 std::vector<uint16_t> g_capsChannels;
 uint32_t g_capsStructSize = 0;
+/// 原生 DSD 的位元率（T-157）：g_capsDsd 時才填；不填＝舊外掛（不認得這一欄，主程式的結構維持 0）。
+std::array<uint32_t, 2> g_dsdRates{2822400, 5644800};
+bool g_capsDsd = false;
 AuralisResult AURALIS_CALL bDeviceCaps(AuralisOutputBackend*, uint16_t channels,
                                        AuralisDeviceCaps* caps) {
     g_capsChannels.push_back(channels);
@@ -158,6 +161,10 @@ AuralisResult AURALIS_CALL bDeviceCaps(AuralisOutputBackend*, uint16_t channels,
         caps->rates = g_rates.data();
         caps->rateCount = static_cast<uint32_t>(g_rates.size());
         caps->maxBits = 24;
+        if (g_capsDsd) {
+            caps->dsdRates = g_dsdRates.data();
+            caps->dsdRateCount = static_cast<uint32_t>(g_dsdRates.size());
+        }
     } else {
         caps->rates = nullptr;
         caps->rateCount = 0;
@@ -315,6 +322,34 @@ TEST_CASE("AC-20-1：轉接後端把外掛回報的裝置能力轉給取樣率�
     CHECK(capsOf(*backend, 2) == expected);
     CHECK(capsOf(*backend, 1) == auralis::DeviceCaps{});
     CHECK(g_capsChannels == std::vector<uint16_t>{2, 2, 2, 1});
+}
+
+TEST_CASE("AC-28-4：轉接後端把外掛回報的原生 DSD 位元率交給核心；外掛沒填這一欄時是不知道") {
+    g_state = {};
+    g_capsChannels.clear();
+    g_capsOpen = true;
+    g_capsDsd = true;
+    auto factory = createPluginFactory(kCapsApi, 0, {});
+    REQUIRE(factory);
+    auto created = factory.value()->create(QStringLiteral("dev-1"));
+    REQUIRE(created);
+    auto backend = std::move(created).value();
+
+    auralis::DeviceCaps expected;
+    expected.rates = {44100, 88200, 176400};
+    expected.maxBits = 24;
+    expected.dsdRates = {2822400, 5644800};
+    CHECK(capsOf(*backend, 2) == expected);
+    // 關了之後一樣沿用上次的（含 DSD 位元率）
+    g_capsOpen = false;
+    CHECK(capsOf(*backend, 2) == expected);
+
+    // 外掛只填 PCM 的能力（不認得 dsdRates 的外掛）：DSD 位元率是空的＝不知道
+    g_capsOpen = true;
+    g_capsDsd = false;
+    expected.dsdRates.clear();
+    CHECK(capsOf(*backend, 2) == expected);
+    g_capsOpen = false;
 }
 
 TEST_CASE("AC-20-0：舊外掛的後端表沒有 deviceCaps（structSize 較小）時轉接層不呼叫，能力是不知道") {

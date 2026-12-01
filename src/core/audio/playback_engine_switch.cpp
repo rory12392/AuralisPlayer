@@ -1,9 +1,15 @@
 // 播放引擎的換格式（AC-05-3）：下一首的輸出格式不同時，排空緩衝、送短靜音、重開裝置、
 // 寫入短靜音後接著播。從 playback_engine_tracks.cpp 拆出（T-129），都在解碼執行緒呼叫。
+// 停止（stop()）與每段輸出串流關閉時的欠載日誌也在這裡：關裝置的地方只有這兩處（T-159）。
 #include "audio/playback_engine.h"
+#include "audio/wasapi_format.h"
+
+#include <QLoggingCategory>
 
 #include <algorithm>
 #include <cstring>
+
+Q_LOGGING_CATEGORY(lcEngine, "auralis.engine")
 
 namespace auralis::core {
 
@@ -13,7 +19,74 @@ namespace {
 /// 也是靜音，切換處不會有爆音（AC-05-3）。
 constexpr int kSwitchSilenceMs = 50;
 
+/// 日誌裡的輸出格式；原生 DSD 沒有 PCM 取樣率，寫 DSD 速率。
+QString describeStreamFormat(const AudioFormat& format) {
+    if (format.rate <= 0) {
+        return QStringLiteral("DSD %1 Hz %2ch").arg(format.dsdRate).arg(format.channels);
+    }
+    return describeFormat(format);
+}
+
 } // namespace
+
+void PlaybackEngine::stop() {
+    if (!m_backend) {
+        return;
+    }
+    // 先停解碼執行緒：換格式時它會停止與重開後端，所以等它結束才由這裡停後端；
+    // 後端的 stop() 回傳後音訊執行緒不會再呼叫 render()，之後才能動緩衝
+    m_stopDecoding.store(true, std::memory_order_release);
+    if (m_decodeThread.joinable()) {
+        m_decodeThread.join();
+    }
+    m_backend->stop();
+    logStreamClosed();
+    m_backend->close();
+    m_backend = nullptr;
+    m_fade.clear();
+    m_source.reset();
+    m_next.reset();
+    {
+        const std::lock_guard lock(m_stateMutex);
+        m_processors.clear();
+        m_seekInFlight = false;
+    }
+    m_activeDsdSink.reset();
+    m_converting = false;
+    m_converter.reset();
+    m_ring.reset();
+    m_outputFrameBytes = 0;
+}
+
+void PlaybackEngine::beginStreamLog() {
+    m_streamStart = std::chrono::steady_clock::now();
+    m_streamUnderruns = m_underruns.load(std::memory_order_relaxed);
+}
+
+void PlaybackEngine::logStreamClosed() {
+    // 只有 beginStreamLog() 之後（後端真的開始送資料）才算一段；開了沒啟動的（取消、啟動失敗）不寫
+    if (!m_streamStart) {
+        return;
+    }
+    const std::chrono::duration<double> seconds = std::chrono::steady_clock::now() - *m_streamStart;
+    m_streamStart.reset();
+    // 欠載計數在 play() 才歸零，換格式重開時不歸零：寫這段自己的增量
+    const qint64 underruns = m_underruns.load(std::memory_order_relaxed) - m_streamUnderruns;
+    AudioFormat format;
+    {
+        const std::lock_guard lock(m_stateMutex);
+        format = m_status.outputFormat;
+    }
+    const QString text = QStringLiteral("輸出串流關閉：%1 %2，%3 秒，欠載 %4 次")
+                             .arg(m_backend->name(), describeStreamFormat(format),
+                                  QString::number(seconds.count(), 'f', 1))
+                             .arg(underruns);
+    if (underruns > 0) {
+        qCWarning(lcEngine).noquote() << text;
+    } else {
+        qCInfo(lcEngine).noquote() << text;
+    }
+}
 
 bool PlaybackEngine::switchOutput() {
     const auto stopRequested = [this] {
@@ -42,6 +115,7 @@ bool PlaybackEngine::switchOutput() {
         std::this_thread::sleep_for(kFullWait);
     }
     m_backend->stop();
+    logStreamClosed();
     m_backend->close();
 
     // 3. 以下一首的格式重開裝置；開不了時回報是哪一首（種類看後端的 lastErrorKind()）
@@ -77,8 +151,12 @@ bool PlaybackEngine::switchOutput() {
         return fail(begun.error());
     }
     bool more = true;
-    while (more && canProduce()) {
+    m_prefill = Prefill::Filling;
+    while (more && m_prefill == Prefill::Filling && canProduce()) {
         more = produceChunk();
+    }
+    if (m_prefill == Prefill::Filling) {
+        m_prefill = Prefill::Off;
     }
     // 轉換器出錯（開裝置時準備失敗、預填中出錯）時不恢復欠載計數：之後補的靜音是等上層重開
     m_switching.store(m_converterFailed.load(std::memory_order_acquire), std::memory_order_release);
@@ -86,16 +164,22 @@ bool PlaybackEngine::switchOutput() {
     if (!started) {
         return fail(started.error());
     }
+    beginStreamLog();
     return more;
 }
 
 bool PlaybackEngine::writeSilence(int milliseconds) {
     // PCM 的數位靜音是 0；DSD 的靜音位元組是 0x69，交給包裝器轉成它的靜音封包（例：DoP）。
-    // PCM 直接寫輸出格式（經轉換器時和來源不同），DSD 寫來源格式再經包裝器
-    const AudioFormat& format = m_activeDsdSink ? m_status.sourceFormat : m_status.outputFormat;
+    // PCM 直接寫輸出格式（經轉換器時和來源不同），DSD 寫來源格式再經包裝器；
+    // 調變成 DSD 時寫轉換器輸出的 DSD 格式（讀檔的緩衝是 PCM 的大小，也以包裝器的緩衝為限）
+    const bool toDsd = m_activeDsdSink && m_converting;
+    const AudioFormat& format = toDsd             ? m_dsdOutput
+                                : m_activeDsdSink ? m_status.sourceFormat
+                                                  : m_status.outputFormat;
     const qint64 total = framesPerSecond(format) * milliseconds / 1000;
-    const qint64 chunk = std::min<qint64>(kChunkFrames, static_cast<qint64>(m_readBuffer.size()) /
-                                                            std::max(1, format.bytesPerFrame()));
+    const qint64 chunk = std::min<qint64>(
+        toDsd ? std::min(kChunkFrames, m_convertCapacity) : kChunkFrames,
+        static_cast<qint64>(m_readBuffer.size()) / std::max(1, format.bytesPerFrame()));
     std::memset(m_readBuffer.data(), m_activeDsdSink ? 0x69 : 0, m_readBuffer.size());
     for (qint64 done = 0; done < total;) {
         // 緩衝還有這首的資料時（換格式排空前）等裝置送出空間

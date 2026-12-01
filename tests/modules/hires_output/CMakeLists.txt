@@ -25,6 +25,8 @@ add_executable(auralis_out_tests
     test_r128_track_menu.cpp
     # output 外掛的轉接層（ABI 2，T-136）：程式裡的假函式表＋核心測試的假外掛 DLL
     test_output_plugin.cpp
+    # 轉接層在開成功時記下裝置能力（T-158）：假函式表＋引擎
+    test_output_plugin_open_caps.cpp
     ${PROJECT_SOURCE_DIR}/tests/ui/fake_outputs.h
     ${PROJECT_SOURCE_DIR}/tests/core/audio/signal_writer.cpp
     # 假的播放服務（DSD 輸出方式在播放中切換時呼叫了哪些方法）

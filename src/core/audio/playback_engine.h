@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio/next_track.h"
+#include "audio/playback_engine_status.h"
 #include "audio/processor_chain_impl.h"
 #include "audio/render_fade.h"
 #include "audio/ring_buffer.h"
@@ -36,30 +37,8 @@ namespace auralis::core {
 /// render() 由後端的音訊執行緒呼叫。
 class PlaybackEngine final : private IRenderSource {
 public:
-    /// 一首曲目開始播放時的狀態。
-    struct Status {
-        /// 音源交出的格式。
-        AudioFormat sourceFormat;
-        /// 交給輸出後端的格式（PCM 與來源相同；DSD 是包裝器的輸出格式）。
-        AudioFormat outputFormat;
-        /// 後端回報的裝置實際格式。
-        AudioFormat deviceFormat;
-        QString backend;
-        bool bitPerfect = true;
-        /// 不是位元完美時，改變訊號的處理器各自的原因（輸出路徑的原因在最前面）。
-        QStringList reasons;
-        /// 輸出路徑本身改變訊號的原因（共享模式、DSD 轉 PCM、浮點轉整數），開裝置時決定。
-        QStringList pathReasons;
-        /// 這首能不能調音量：DSD 經 DoP 或原生 DSD 直通時，任何增益都會把位元流變成噪音，所以不能；
-        /// 轉 PCM 時可以（音量接在包裝器之後）。
-        bool volumeAvailable = true;
-        /// 音量不是 100% 而且能調時的原因「音量 n%」（也在 reasons 的最後一項）；否則為空。
-        QString volumeReason;
-        /// 這首有沒有經取樣率轉換器、沒經的原因與來源／送出的取樣率（給畫面）。
-        RateConversionStatus rate;
-        /// 經轉換器時的處理說明「升頻 44.1 → 352.8 kHz」（在 reasons 裡處理器之後、音量之前）。
-        QString rateReason;
-    };
+    /// 一首曲目開始播放時的狀態（playback_engine_status.h）。
+    using Status = PlaybackEngineStatus;
 
     explicit PlaybackEngine(ProcessorChainImpl& processors);
     ~PlaybackEngine() override;
@@ -250,8 +229,14 @@ private:
     void queryDeviceCaps(IOutputBackend& backend, quint16 channels);
     /// PCM 曲目開裝置前（playback_engine_output.cpp）：依 m_caps 決定輸出格式、準備轉換器與音量，
     /// 寫進 status.outputFormat 與每次寫進緩衝的最大框數。
-    OutputPlan preparePcmOutput(const AudioFormat& sourceFormat, Status& status,
-                                qint64& outputChunkFrames);
+    /// 轉換器輸出 DSD 時接 DSD 包裝器；送不出（checkDsdOutput）時回傳 Error。
+    Result<OutputPlan> preparePcmOutput(const AudioFormat& sourceFormat,
+                                        const IOutputBackend& backend, Status& status,
+                                        qint64& outputChunkFrames);
+    /// 轉換器的 DSD 輸出送不送得出（包裝器、路徑、裝置的 DSD 速率）；不行時記下 dsdPathRejected()。
+    Result<bool> checkDsdOutput(const AudioFormat& output, const IOutputBackend& backend);
+    /// 轉換器的延遲換成緩衝裡的框數（沒經轉換器時 0）。
+    qint64 converterLatency() const noexcept;
     /// 準備 input → output 的轉換與它的緩衝（解碼執行緒或 play() 的呼叫端，可以配置）。
     /// 失敗時記成轉換器錯誤並回傳 false（這首改照原取樣率）。
     bool startConverter(const AudioFormat& input, const AudioFormat& output);
@@ -272,6 +257,10 @@ private:
                            bool dsdToPcm);
     void decodeLoop();
     void finishDecoding(std::optional<Error> error);
+    /// 後端開始送資料時記下時間與欠載計數；關後端前寫一筆這段串流的時間、欠載增量、格式、後端
+    /// （有欠載時是警告，T-159）。都在非即時執行緒（play()／stop() 或換格式的解碼執行緒）。
+    void beginStreamLog();
+    void logStreamClosed();
 
     ProcessorChainImpl& m_chain;
     std::shared_ptr<DsdSink> m_dsdSink;
@@ -300,6 +289,10 @@ private:
     bool m_askedNext = false;
     std::optional<EngineTrack> m_next;
     bool m_reopenPending = false;
+    /// 啟動後端前的預填（play()、換格式重開）：預填中解到曲尾、要 drain 轉換器時停在 EndReached，
+    /// drain 與換曲交給解碼執行緒（後端還沒在送，延遲比緩衝長時 drain 會一直等空間，T-149）。
+    enum class Prefill { Off, Filling, EndReached };
+    Prefill m_prefill = Prefill::Off;
     qint64 m_writtenFrames = 0;
     /// 目前解碼的曲目從 m_writtenFrames 的哪裡開始寫（音量重做最多收回到這裡）。
     qint64 m_trackWriteStart = 0;
@@ -336,8 +329,10 @@ private:
     /// 目前裝置的能力（有轉換器時開裝置前問）；這次播放中以轉換後的格式開不了的格式。
     DeviceCaps m_caps;
     AudioFormat m_rejectedOutput;
-    /// 目前解碼的曲目經轉換器（解碼執行緒）。
+    /// 目前解碼的曲目經轉換器（解碼執行緒）；和 m_activeDsdSink 都有時是調變成 DSD。
     bool m_converting = false;
+    /// 調變成 DSD 時轉換器輸出的 DSD 格式（包裝器之前）。
+    AudioFormat m_dsdOutput;
     /// 預開的下一首的輸出格式（預開時就決定）。
     OutputPlan m_nextPlan;
     /// 轉換器一次最多寫出的輸出框數與它的緩衝（浮點與轉回輸出格式的位元組）。
@@ -362,6 +357,9 @@ private:
     std::atomic<bool> m_decodeDone{false};
     std::atomic<qint64> m_renderedFrames{0};
     std::atomic<qint64> m_underruns{0};
+    /// 這段輸出串流開始的時間（沒有在送時為空）與當時的欠載計數（logStreamClosed() 用）。
+    std::optional<std::chrono::steady_clock::time_point> m_streamStart;
+    qint64 m_streamUnderruns = 0;
     /// render 補靜音的樣本框數（換格式時確認裝置已在送靜音才關）。
     std::atomic<qint64> m_paddedFrames{0};
     /// 換格式或跳轉中：刻意排空緩衝，補靜音不算欠載。

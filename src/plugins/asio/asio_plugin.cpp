@@ -49,6 +49,8 @@ struct AuralisOutputBackend {
     std::string playbackError;
     std::string signalChange;
     std::vector<uint32_t> rates; // deviceCaps 交出的取樣率（T-143）
+    /// deviceCaps 交出的原生 DSD 位元率（T-157）
+    std::vector<uint32_t> dsdRates;
 };
 
 namespace auralis::mod::out {
@@ -276,6 +278,12 @@ AuralisResult AURALIS_CALL backendDeviceCaps(AuralisOutputBackend* backend, uint
     caps->rates = nullptr;
     caps->rateCount = 0;
     caps->maxBits = 0;
+    // DSD 位元率是後來加的欄位：主程式的結構有這一欄才寫（T-157）
+    const bool withDsd = AURALIS_HAS_FIELD(caps, AuralisDeviceCaps, dsdRateCount);
+    if (withDsd) {
+        caps->dsdRates = nullptr;
+        caps->dsdRateCount = 0;
+    }
     try {
         // 只有這次 open 已初始化的驅動才有能力；沒開啟時是空的（不另外載入驅動來問）
         auto* source = dynamic_cast<DeviceCapsSource*>(backend->impl.get());
@@ -287,6 +295,11 @@ AuralisResult AURALIS_CALL backendDeviceCaps(AuralisOutputBackend* backend, uint
         caps->rates = backend->rates.empty() ? nullptr : backend->rates.data();
         caps->rateCount = static_cast<uint32_t>(backend->rates.size());
         caps->maxBits = known.maxBits;
+        if (withDsd) {
+            backend->dsdRates.assign(known.dsdRates.cbegin(), known.dsdRates.cend());
+            caps->dsdRates = backend->dsdRates.empty() ? nullptr : backend->dsdRates.data();
+            caps->dsdRateCount = static_cast<uint32_t>(backend->dsdRates.size());
+        }
         return AURALIS_OK;
     } catch (...) {
         backend->error = exceptionText(std::current_exception());

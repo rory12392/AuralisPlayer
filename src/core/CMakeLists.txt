@@ -41,6 +41,7 @@ add_library(auralis_core STATIC
     audio/output_registry_impl.h
     audio/playback_engine.cpp
     audio/playback_engine.h
+    audio/playback_engine_status.h
     audio/playback_engine_convert.cpp
     audio/playback_engine_fade.cpp
     audio/playback_engine_output.cpp

@@ -77,7 +77,14 @@ Result<PlaybackEngine::Status> PlaybackEngine::openOutput(const AudioFormat& sou
         m_converting = false;
     } else {
         queryDeviceCaps(backend, sourceFormat.channels);
-        plan = preparePcmOutput(sourceFormat, status, outputChunkFrames);
+        auto prepared = preparePcmOutput(sourceFormat, backend, status, outputChunkFrames);
+        if (!prepared) {
+            return prepared.error();
+        }
+        plan = prepared.value();
+        if (plan.state == RateConversionStatus::State::ToDsd) {
+            dsdSink = m_dsdSink; // 調變成 DSD：轉換器之後接 DSD 包裝器（同 US-04 的 DSD 路徑）
+        }
         replaceProcessors(sourceFormat, track, false, false);
     }
 
@@ -108,7 +115,14 @@ Result<PlaybackEngine::Status> PlaybackEngine::openOutput(const AudioFormat& sou
         queryDeviceCaps(backend, sourceFormat.channels);
         if (!m_caps.rates.isEmpty() && !(planOutput(sourceFormat).output == plan.output)) {
             backend.close();
-            plan = preparePcmOutput(sourceFormat, status, outputChunkFrames);
+            auto replanned = preparePcmOutput(sourceFormat, backend, status, outputChunkFrames);
+            if (!replanned) {
+                return replanned.error();
+            }
+            plan = replanned.value();
+            if (plan.state == RateConversionStatus::State::ToDsd) {
+                dsdSink = m_dsdSink;
+            }
             device = openDevice();
             if (!device) {
                 return device.error();
@@ -149,10 +163,17 @@ Result<PlaybackEngine::Status> PlaybackEngine::openOutput(const AudioFormat& sou
     return status;
 }
 
-PlaybackEngine::OutputPlan PlaybackEngine::preparePcmOutput(const AudioFormat& sourceFormat,
-                                                            Status& status,
-                                                            qint64& outputChunkFrames) {
+Result<PlaybackEngine::OutputPlan> PlaybackEngine::preparePcmOutput(const AudioFormat& sourceFormat,
+                                                                    const IOutputBackend& backend,
+                                                                    Status& status,
+                                                                    qint64& outputChunkFrames) {
     OutputPlan plan = planOutput(sourceFormat);
+    const bool toDsd = plan.state == RateConversionStatus::State::ToDsd;
+    if (toDsd) {
+        if (auto checked = checkDsdOutput(plan.output, backend); !checked) {
+            return checked.error();
+        }
+    }
     m_converting = plan.convert && startConverter(sourceFormat, plan.output);
     if (!m_converting && plan.convert) {
         // 轉換器準備失敗：裝置以原取樣率開，但不送資料（canProduce 不成立），等上層看到錯誤
@@ -163,6 +184,19 @@ PlaybackEngine::OutputPlan PlaybackEngine::preparePcmOutput(const AudioFormat& s
     // 音量接在轉換器之後，用輸出的格式（斜坡長度以輸出取樣率算）
     m_volume.prepare(status.outputFormat);
     outputChunkFrames = m_converting ? m_convertCapacity : kChunkFrames;
+    if (m_converting && toDsd) {
+        // 調變成 DSD：轉換器的 DSD 框經包裝器（DoP、原生 DSD）交給後端；調變後的位元流不能調音量，
+        // 音量在轉換器之前以來源格式處理（AC-28-4）
+        auto opened = m_dsdSink->open(DsdFormat::from(plan.output));
+        if (!opened) {
+            m_dsdPathRejected = true;
+            return opened.error();
+        }
+        m_dsdOutput = plan.output;
+        status.outputFormat = opened.value();
+        m_volume.prepare(sourceFormat);
+        outputChunkFrames = m_dsdSink->maxOutputFrames(m_convertCapacity);
+    }
     return plan;
 }
 
@@ -191,8 +225,13 @@ void PlaybackEngine::prepareSilence() {
         return;
     }
     std::memset(m_readBuffer.data(), 0x69, m_readBuffer.size());
+    // 調變成 DSD 時讀檔的緩衝是 PCM 的大小：靜音碼的框數以放得下的 DSD 框與包裝器的緩衝為限
+    const qint64 dsdFrames = m_converting ? std::min({kChunkFrames, m_convertCapacity,
+                                                      static_cast<qint64>(m_readBuffer.size()) /
+                                                          std::max(1, m_dsdOutput.bytesPerFrame())})
+                                          : kChunkFrames;
     const qint64 frames =
-        m_activeDsdSink->convert(m_readBuffer.data(), kChunkFrames, m_dsdBuffer.data());
+        m_activeDsdSink->convert(m_readBuffer.data(), dsdFrames, m_dsdBuffer.data());
     m_silence.assign(m_dsdBuffer.begin(), m_dsdBuffer.begin() + frames * m_outputFrameBytes);
     m_silenceFrames = frames;
 }

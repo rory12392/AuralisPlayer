@@ -191,7 +191,8 @@ TEST_CASE("AC-02-2（ASIO）：驅動不支援的取樣率回報格式不支援�
     REQUIRE_FALSE(opened.hasValue());
     CHECK(backend->lastErrorKind() == OutputErrorKind::FormatNotSupported);
     CHECK(opened.error().message.contains(QStringLiteral("192000 Hz")));
-    CHECK(rig.fake.setRateCalls == 0);
+    // 只數 PCM 狀態的：DSD 狀態的是問原生 DSD 能力（T-157）
+    CHECK(rig.fake.pcmSetRateCalls == 0);
     CHECK(rig.fake.releases == 1); // 失敗時驅動有放掉，下一首可以再開
     CHECK(backend->open(pcm(96000, 24)).hasValue());
     backend->close();

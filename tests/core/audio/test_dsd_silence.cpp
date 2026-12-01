@@ -1,5 +1,6 @@
 // DSD 曲目的靜音（AC-04-6）：換格式排空與欠載時，引擎補的是包裝器轉換過的 DSD 靜音（0x69），
 // 不是 0；PCM 路徑維持 0。用 Capture 後端與測試用的 DoP 包裝器逐框檢查。
+// 同一個會欠載的音源也拿來測輸出串流關閉時寫進日誌的欠載次數（T-159）。
 #include "dop_test_sink.h"
 #include "engine_helpers.h"
 #include "signal_writer.h"
@@ -8,12 +9,16 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <QRegularExpression>
 #include <QtEndian>
 
 #include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <deque>
+#include <mutex>
 #include <random>
+#include <vector>
 
 using auralis::AudioFormat;
 using auralis::Result;
@@ -210,5 +215,128 @@ TEST_CASE("AC-04-6：DSD 曲目欠載與播完時，補的是 DoP 靜音封包�
         const QByteArray input = channelOf(a, ch);
         CHECK(parsed.channel[ch].size() > input.size());
         CHECK(withoutSilence(parsed.channel[ch]) == input);
+    }
+}
+
+namespace {
+
+/// 引擎寫的輸出串流日誌（類別 auralis.engine）。
+struct StreamLog {
+    QtMsgType type = QtDebugMsg;
+    QString message;
+};
+
+std::mutex g_streamLogMutex;
+std::vector<StreamLog> g_streamLogs;
+
+void collectStreamLog(QtMsgType type, const QMessageLogContext& context, const QString& message) {
+    if (context.category && std::strcmp(context.category, "auralis.engine") == 0) {
+        const std::lock_guard lock(g_streamLogMutex);
+        g_streamLogs.push_back({type, message});
+    }
+}
+
+/// 測試期間收下引擎的日誌。
+struct StreamLogCapture {
+    QtMessageHandler previous;
+    StreamLogCapture() {
+        {
+            const std::lock_guard lock(g_streamLogMutex);
+            g_streamLogs.clear();
+        }
+        previous = qInstallMessageHandler(collectStreamLog);
+    }
+    ~StreamLogCapture() { qInstallMessageHandler(previous); }
+    StreamLogCapture(const StreamLogCapture&) = delete;
+    StreamLogCapture& operator=(const StreamLogCapture&) = delete;
+    std::vector<StreamLog> logs() const {
+        const std::lock_guard lock(g_streamLogMutex);
+        return g_streamLogs;
+    }
+};
+
+/// 日誌裡「欠載 N 次」的 N；沒有時 -1。
+qint64 underrunsIn(const QString& message) {
+    static const QRegularExpression pattern(QStringLiteral("欠載 (\\d+) 次"));
+    const auto match = pattern.match(message);
+    return match.hasMatch() ? match.captured(1).toLongLong() : -1;
+}
+
+AudioFormat pcm48k() {
+    AudioFormat format = cd();
+    format.rate = 48000;
+    return format;
+}
+
+} // namespace
+
+TEST_CASE("AC-27-5：輸出串流關閉時寫一筆這段的欠載次數（增量），有欠載時是警告") {
+    const StreamLogCapture logCapture;
+    const QByteArray a = auralis::test::makeNoise(cd(), 44100, 491);
+    const QByteArray b = auralis::test::makeNoise(pcm48k(), 4800, 492);
+    auto gated = std::make_unique<GatedSource>(cd(), a);
+    GatedSource* gate = gated.get();
+    OneNext provider(EngineTrack{std::make_unique<MemorySource>(pcm48k(), b), 0, -1, 2});
+    ProcessorChainImpl chain;
+    PlaybackEngine engine(chain);
+    engine.setNextTrackProvider(&provider);
+    CaptureBackend capture(fastCapture());
+    REQUIRE(engine.play(EngineTrack{std::move(gated), 0, -1, 1}, capture).hasValue());
+    gate->armed.store(true);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (engine.underruns() == 0 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    REQUIRE(engine.underruns() > 0);
+    gate->released.store(true);
+    REQUIRE(auralis::test::waitFinished(engine));
+    REQUIRE(capture.sessions().size() == 2);
+
+    // 換格式關掉第一段、停止關掉第二段：各一筆，次數是那一段自己的（第二段沒有欠載）
+    const auto logs = logCapture.logs();
+    REQUIRE(logs.size() == 2);
+    for (const auto& log : logs) {
+        INFO(log.message.toStdString());
+        CHECK(log.message.contains(QStringLiteral("Capture")));
+    }
+    CHECK(logs[0].message.contains(QStringLiteral("44100 Hz")));
+    CHECK(logs[1].message.contains(QStringLiteral("48000 Hz")));
+    CHECK(underrunsIn(logs[0].message) > 0);
+    CHECK(underrunsIn(logs[1].message) == 0);
+    CHECK(underrunsIn(logs[0].message) + underrunsIn(logs[1].message) == engine.underruns());
+    CHECK(logs[0].type == QtWarningMsg);
+    CHECK(logs[1].type == QtInfoMsg);
+}
+
+TEST_CASE("AC-27-5：沒有送過資料的串流不寫日誌；正常停止與引擎解構各寫一筆欠載 0 次") {
+    const StreamLogCapture logCapture;
+    const QByteArray a = auralis::test::makeNoise(cd(), 44100, 493);
+    ProcessorChainImpl chain;
+    {
+        // 後端要比引擎活得久（引擎解構時停止並關閉它）
+        CaptureBackend capture(fastCapture());
+        PlaybackEngine engine(chain);
+        // 開了裝置但在啟動後端前取消：沒有送過資料，不算一段串流
+        REQUIRE_FALSE(engine
+                          .play(EngineTrack{std::make_unique<MemorySource>(cd(), a), 0, -1, 1},
+                                capture, [] { return true; })
+                          .hasValue());
+        CHECK(logCapture.logs().empty());
+
+        REQUIRE(engine.play(std::make_unique<MemorySource>(cd(), a), capture).hasValue());
+        engine.stop();
+        // 已經停了：再停不會重寫
+        engine.stop();
+        REQUIRE(logCapture.logs().size() == 1);
+
+        // 播放中結束程式（引擎解構）也寫
+        REQUIRE(engine.play(std::make_unique<MemorySource>(cd(), a), capture).hasValue());
+    }
+    const auto logs = logCapture.logs();
+    REQUIRE(logs.size() == 2);
+    for (const auto& log : logs) {
+        INFO(log.message.toStdString());
+        CHECK(log.type == QtInfoMsg);
+        CHECK(underrunsIn(log.message) == 0);
     }
 }

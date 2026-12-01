@@ -49,6 +49,7 @@ quint32 notHigherTarget(quint32 sourceRate, const QList<quint32>& deviceRates, q
 /// - 沒有任何升頻外掛可用：開關停用（原因由畫面依外掛清單寫）。上次選的外掛這次沒載入：
 ///   升頻關閉、不自動換，設定值不改（使用者重新勾選時才改用已載入的那一個）。
 /// - 外掛處理時出錯（PlaybackService::rateConverterFailed）：取消勾選、通知列說明。
+/// - 外掛的狀態訊息（statusMessage，例：GPU 不能用改用 CPU）：通知列一般通知，升頻照常（AC-29-3）。
 /// 執行緒：只在 UI 執行緒使用。
 // 由 QML 引擎取用的單例，型別註冊會繼承它，所以不能標 final
 class UpsampleController : public QObject {
@@ -72,7 +73,8 @@ class UpsampleController : public QObject {
     Q_PROPERTY(int maxRateIndex READ maxRateIndex NOTIFY changed)
     /// 設定頁的狀態行（升頻關閉、停止時空字串；暫停時保留）。
     Q_PROPERTY(QString statusText READ statusText NOTIFY changed)
-    /// 輸出面板右側的狀態（升頻中只寫「44.1 → 352.8 kHz」，其他和設定頁相同）。
+    /// 輸出面板右側的狀態（升頻中只寫「44.1 → 352.8 kHz」、調變中只寫「44.1 kHz → DSD128」，
+    /// 其他和設定頁相同）。
     Q_PROPERTY(QString panelStatusText READ panelStatusText NOTIFY changed)
 
 public:
@@ -118,6 +120,11 @@ private:
     void apply();
     void onFailed(const QString& reason);
     void onRateConversion(const RateConversionStatus& status);
+    /// 播放中位置每跨一秒讀一次外掛的狀態訊息（執行中才改回 CPU 也讀得到，AC-29-3）。
+    void onPosition(qint64 positionMs);
+    /// 讀作用中外掛的 statusMessage，有新的一句時通知列發一則一般通知（同一句不重發）。
+    /// 只在 UI 執行緒；舊外掛沒有這個欄位或欄位是 NULL 時當沒有訊息。
+    void readPluginStatus();
     /// prefix 為 true 時升頻中寫「目前這首 …」（設定頁），否則只寫轉換（面板）。
     QString status(bool prefix) const;
 
@@ -133,6 +140,10 @@ private:
     QString m_appliedId;
     quint32 m_appliedMaxRate = 0;
     RateConversionStatus m_status;
+    /// 上次讀到的外掛狀態訊息（同一句不重發；空的表示外掛沒有訊息）。
+    QString m_pluginStatus;
+    /// 上次讀狀態時的播放位置（秒）。
+    qint64 m_statusSecond = -1;
 };
 
 } // namespace auralis::mod::dsp

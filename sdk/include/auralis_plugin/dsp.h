@@ -58,8 +58,14 @@ typedef struct AuralisDeviceCaps {
     /** 裝置能收的最大有效位元數。 */
     uint16_t maxBits;
     uint16_t reserved;
+    /** 裝置經目前的 DSD 輸出方式（DoP 或原生 DSD）收得下的 DSD 位元率（Hz，例：DSD128 是
+     *  5644800），dsdRateCount 個，由小到大；不知道或 DSD 輸出方式是「轉 PCM」時 dsdRateCount 是
+     * 0。 後來加的欄位（ABI 不升）：讀的一方用 AURALIS_HAS_FIELD 判斷，沒有就當成 0。 */
+    const uint32_t* dsdRates;
+    uint32_t dsdRateCount;
 } AuralisDeviceCaps;
 
+/* 第一版（沒有 dsdRates）的大小；之後加的欄位不改變它。 */
 #define AURALIS_DEVICE_CAPS_MIN_SIZE AURALIS_SIZE_THROUGH(AuralisDeviceCaps, reserved)
 
 /** process 與 drain 的結果：用掉的輸入框數與寫出的輸出框數。 */
@@ -76,7 +82,11 @@ typedef struct AuralisProcessResult {
 typedef struct AuralisRateConverterApi {
     uint32_t structSize;
     /** 來源格式 source 在裝置 caps 上要轉成的輸出格式：成功時寫進 *output（主程式先填好
-     *  output->structSize）。這首不轉換時回傳 AURALIS_ERR_UNSUPPORTED（主程式照原取樣率播）。 */
+     *  output->structSize）。這首不轉換時回傳 AURALIS_ERR_UNSUPPORTED（主程式照原取樣率播）。
+     *  輸出也可以是 DSD（PCM 轉 DSD 的調變器）：rate 0、dsdRate 是 caps->dsdRates 裡的一個、
+     *  bits 1、container 32；這時 process 與 drain 的 out 是 DSD 框（見 process）。主程式把它當
+     *  DSD 來源送出（DoP 或原生 DSD），音量在轉換器之前以 PCM 處理；dsdRate 不在 caps->dsdRates
+     *  裡或 DSD 輸出方式是「轉 PCM」時，主程式不自動降速，這首照裝置不支援跳過。 */
     AuralisResult(AURALIS_CALL* outputFormat)(const AuralisAudioFormat* source,
                                               const AuralisDeviceCaps* caps,
                                               AuralisAudioFormat* output);
@@ -86,7 +96,10 @@ typedef struct AuralisRateConverterApi {
                                         AuralisRateConverter** converter);
     void(AURALIS_CALL* destroy)(AuralisRateConverter* converter);
     /** 從 in（inFrames 框）轉出最多 outCapacity 框到 out；*result 寫用掉與寫出的框數
-     *  （主程式先填好 result->structSize）。沒用完的輸入主程式下次再送。 */
+     *  （主程式先填好 result->structSize）。沒用完的輸入主程式下次再送。
+     *  輸出是 DSD 時，框的排法同主程式的 DSD 位元流：一框是每聲道 32 個 DSD 位元（4 位元組），
+     *  聲道以 4 位元組交錯、先到的位元在最高位（MSB first）；out 指向至少 outCapacity 框的
+     *  位元組（型別仍是 double*，外掛轉成 uint8_t* 寫），框數單位是 DSD 框；drain 也一樣。 */
     AuralisResult(AURALIS_CALL* process)(AuralisRateConverter* converter, const double* in,
                                          int64_t inFrames, double* out, int64_t outCapacity,
                                          AuralisProcessResult* result);
@@ -100,6 +113,15 @@ typedef struct AuralisRateConverterApi {
     void(AURALIS_CALL* reset)(AuralisRateConverter* converter);
     /** 最近一次失敗的原因，沒有時是空字串。 */
     const char*(AURALIS_CALL* lastError)(AuralisRateConverter* converter);
+    /** 目前要讓使用者知道、但不是錯誤的一句話（UTF-8；例：「GPU 不能用，改用 CPU」），沒有時回
+     *  NULL 或空字串。主程式顯示在通知列，同一句不重複顯示；情況沒變時請一直回同一句。
+     *  不帶轉換器：說的是整個外掛的狀態，主程式不必知道目前是哪一個轉換器物件。
+     *  執行緒：主程式在非即時執行緒呼叫（建立轉換器後、換曲與停止時、播放中約每秒一次），
+     *  可能和同一個外掛的 process 同時進行，外掛要自己讓它執行緒安全（例：原子變數指向靜態字串）；
+     *  回傳的字串由外掛持有，有效到下一次呼叫 statusMessage。
+     *  後來加的欄位（ABI 不升）：可以是 NULL；讀的一方用 AURALIS_HAS_FIELD 判斷，沒有就當成沒有
+     *  訊息。 */
+    const char*(AURALIS_CALL* statusMessage)(void);
 } AuralisRateConverterApi;
 
 #define AURALIS_RATE_CONVERTER_API_MIN_SIZE AURALIS_SIZE_THROUGH(AuralisRateConverterApi, lastError)

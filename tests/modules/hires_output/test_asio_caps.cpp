@@ -66,6 +66,8 @@ TEST_CASE("AC-20-1：ASIO 開啟中回報驅動接受的 PCM 取樣率（44.1–
     DeviceCaps expected;
     expected.rates = {44100, 48000, 88200, 96000, 176400, 192000, 384000};
     expected.maxBits = 32; // ASIOSTInt32LSB
+    // 原生 DSD 的位元率（T-157）
+    expected.dsdRates = {2822400, 5644800, 11289600, 22579200};
     CHECK(capsOf(*backend) == expected);
     // 問能力不另外 init 或建立驅動：整個開啟期間只載入一次（關閉時 Release 一次）
     backend->close();
@@ -90,6 +92,37 @@ TEST_CASE("AC-20-1：ASIO 驅動是 24 位元時能力的位元數是 24；原�
     CHECK(caps.rates.constLast() == 768000);
     CHECK(caps.maxBits == 32);
     native->close();
+}
+
+TEST_CASE("AC-28-4：ASIO 開啟中回報原生 DSD 設得上的位元率，問完切回 PCM，不另外 init") {
+    Rig rig;
+    // canSampleRate 不受這個影響（PCM 狀態照樣回 OK）：只看 DSD 狀態的 setSampleRate
+    rig.fake.unsupportedDsdRates = {22579200};
+    auto backend = rig.backend();
+    REQUIRE(backend->open(pcm(44100, 16)).hasValue());
+    CHECK(capsOf(*backend).dsdRates == QList<quint32>{2822400, 5644800, 11289600});
+    CHECK(rig.fake.ioFormats == std::vector<long>{kASIODSDFormat, kASIOPCMFormat});
+    CHECK_FALSE(rig.fake.createdDsd); // 這首 PCM 照常以 PCM 建立緩衝
+    CHECK(rig.fake.createdRate == 44100);
+    CHECK(rig.fake.releases == 0);
+    backend->close();
+    CHECK(capsOf(*backend) == DeviceCaps{});
+}
+
+TEST_CASE("AC-28-4：驅動不接受切到 DSD、或切了聲道格式不是 DSDInt8MSB1 時原生 DSD 位元率是不知道") {
+    for (const bool channelTypeOnly : {false, true}) {
+        Rig rig;
+        rig.fake.dsdSupported = channelTypeOnly;
+        rig.fake.dsdChannelType = false;
+        auto backend = rig.backend();
+        REQUIRE(backend->open(pcm(44100, 16)).hasValue());
+        const DeviceCaps caps = capsOf(*backend);
+        CHECK(caps.dsdRates.isEmpty());
+        CHECK(caps.rates.size() == 10); // PCM 的能力照常
+        CHECK_FALSE(rig.fake.dsdIo);
+        CHECK_FALSE(rig.fake.createdDsd);
+        backend->close();
+    }
 }
 
 TEST_CASE("AC-20-1：ASIO 開啟失敗時回報不知道") {

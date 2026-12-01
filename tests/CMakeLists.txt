@@ -57,6 +57,10 @@ add_executable(auralis_core_tests
     core/audio/test_ffmpeg_source.cpp
     core/audio/test_gapless.cpp
     core/audio/test_gapless_lossy.cpp
+    # 長延遲的轉換器（0.1–2 秒，超過 0.5 秒的預填緩衝，T-149）
+    core/audio/fake_delay_converter.h
+    core/audio/test_long_latency.cpp
+    core/audio/test_long_latency_seek.cpp
     core/audio/test_output_registry.cpp
     core/audio/test_processor_chain.cpp
     core/audio/test_processor_order.cpp
@@ -223,6 +227,20 @@ if(AURALIS_DEV_BUILD)
         ENVIRONMENT_MODIFICATION "AURALIS_DATA_DIR=unset:;LOCALAPPDATA=set:${AURALIS_TEST_TMP}/fake-localappdata"
         TIMEOUT 20)
     list(APPEND app_tests app.dev_build_refuses_without_data_dir)
+    # 離線算圖（AC-26-2，T-147）：只有開發建置有。處理鏈與寫檔、輸出位置限制在核心測試裡直接測，
+    # 命令列（--render、--start、--seconds、--overwrite、拒絕的位置）用主程式跑
+    target_sources(auralis_core_tests PRIVATE
+        app/test_offline_paths.cpp
+        app/test_offline_render.cpp
+        app/test_offline_latency.cpp
+        ${PROJECT_SOURCE_DIR}/src/app/offline_backend.cpp
+        ${PROJECT_SOURCE_DIR}/src/app/offline_file.cpp
+        ${PROJECT_SOURCE_DIR}/src/app/offline_paths.cpp
+        ${PROJECT_SOURCE_DIR}/src/app/offline_render.cpp)
+    add_test(NAME app.offline_render
+        COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/app/check_offline_render.py
+                $<TARGET_FILE:AuralisPlayer> "${AURALIS_TEST_TMP}/offline-render")
+    list(APPEND app_tests app.offline_render)
 endif()
 set_property(TEST ${app_tests} APPEND PROPERTY LABELS core)
 set_property(TEST ${app_tests} APPEND PROPERTY ENVIRONMENT_MODIFICATION "${AURALIS_TEST_ENV}")
@@ -536,6 +554,15 @@ add_test(NAME boundary.no_private_plugin_paths_self_test
     COMMAND Python3::Interpreter ${boundary_dir}/check_private_plugin_paths.py --self-test)
 list(APPEND asio_boundary_tests boundary.private_plugins_package_check boundary.no_private_plugin_paths
     boundary.no_private_plugin_paths_self_test)
+# 離線算圖只有開發建置有（AC-26-2，T-147）：原始碼只在 AURALIS_DEV_BUILD 底下用到它；發佈建置的 exe
+# 沒有 --render、沒有它的字串（開發建置時當對照組）
+add_test(NAME boundary.offline_render_dev_only
+    COMMAND Python3::Interpreter ${boundary_dir}/check_offline_render_dev_only.py --root ${PROJECT_SOURCE_DIR}
+            --exe $<TARGET_FILE:AuralisPlayer> --dev-build "${AURALIS_DEV_BUILD}"
+            --tmp "${AURALIS_TEST_TMP}/offline-render-dev-only")
+add_test(NAME boundary.offline_render_dev_only_self_test
+    COMMAND Python3::Interpreter ${boundary_dir}/check_offline_render_dev_only.py --self-test)
+list(APPEND asio_boundary_tests boundary.offline_render_dev_only boundary.offline_render_dev_only_self_test)
 if(private_plugin_ids)
     add_test(NAME boundary.private_plugins_loaded
         COMMAND Python3::Interpreter ${boundary_dir}/check_private_plugins_loaded.py $<TARGET_FILE:AuralisPlayer>

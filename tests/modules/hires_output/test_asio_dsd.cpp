@@ -166,7 +166,9 @@ TEST_CASE("AC-04-2：切到 DSD 後聲道格式不是 DSDInt8MSB1 時也提示�
     REQUIRE(backend->open(dsdAudio(5644800)).hasValue());
     CHECK(backend->dsdPath() == AsioBackend::DsdPath::Dop);
     CHECK(rig.notices.size() == 1);
-    CHECK(rig.fake.ioFormats == std::vector<long>{kASIODSDFormat, kASIOPCMFormat});
+    // 前兩次是 open 時問原生 DSD 能力（T-157），後兩次是這首試原生 DSD 失敗切回 PCM
+    CHECK(rig.fake.ioFormats ==
+          std::vector<long>{kASIODSDFormat, kASIOPCMFormat, kASIODSDFormat, kASIOPCMFormat});
     CHECK_FALSE(rig.fake.dsdIo);
     CHECK(rig.fake.createdRate == 352800);
     backend->close();
@@ -179,7 +181,9 @@ TEST_CASE("AC-04-4：原生 DSD 關閉時驅動切回 PCM，下一首 PCM 照常
     CHECK(rig.fake.dsdIo);
     backend->close();
     CHECK_FALSE(rig.fake.dsdIo);
-    CHECK(rig.fake.ioFormats == std::vector<long>{kASIODSDFormat, kASIOPCMFormat});
+    // 問能力切一次、這首原生 DSD 切一次（T-157）
+    CHECK(rig.fake.ioFormats ==
+          std::vector<long>{kASIODSDFormat, kASIOPCMFormat, kASIODSDFormat, kASIOPCMFormat});
 
     const auto pcm = backend->open(pcmFormat(44100, 16));
     REQUIRE(pcm.hasValue());
@@ -187,7 +191,9 @@ TEST_CASE("AC-04-4：原生 DSD 關閉時驅動切回 PCM，下一首 PCM 照常
     CHECK(rig.fake.rate == 44100);
     CHECK_FALSE(rig.fake.createdDsd);
     backend->close();
-    CHECK(rig.fake.ioFormats.size() == 2); // PCM 不碰 kAsioSetIoFormat
+    // PCM 只在問原生 DSD 能力時切 DSD 再切回（T-157），建立緩衝時是 PCM
+    CHECK(rig.fake.ioFormats.size() == 6);
+    CHECK(rig.fake.ioFormats.back() == kASIOPCMFormat);
 
     REQUIRE(backend->open(dsdAudio(5644800)).hasValue());
     CHECK(backend->dsdPath() == AsioBackend::DsdPath::Native);

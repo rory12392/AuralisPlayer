@@ -99,39 +99,12 @@ Result<PlaybackEngine::Status> PlaybackEngine::play(EngineTrack track, IOutputBa
         stop();
         return error;
     }
+    beginStreamLog();
     // 解碼執行緒在後端啟動之後才開：換格式時由它停止與重開後端，不和這裡同時碰後端
     if (more) {
         m_decodeThread = std::thread([this] { decodeLoop(); });
     }
     return this->status();
-}
-
-void PlaybackEngine::stop() {
-    if (!m_backend) {
-        return;
-    }
-    // 先停解碼執行緒：換格式時它會停止與重開後端，所以等它結束才由這裡停後端；
-    // 後端的 stop() 回傳後音訊執行緒不會再呼叫 render()，之後才能動緩衝
-    m_stopDecoding.store(true, std::memory_order_release);
-    if (m_decodeThread.joinable()) {
-        m_decodeThread.join();
-    }
-    m_backend->stop();
-    m_backend->close();
-    m_backend = nullptr;
-    m_fade.clear();
-    m_source.reset();
-    m_next.reset();
-    {
-        const std::lock_guard lock(m_stateMutex);
-        m_processors.clear();
-        m_seekInFlight = false;
-    }
-    m_activeDsdSink.reset();
-    m_converting = false;
-    m_converter.reset();
-    m_ring.reset();
-    m_outputFrameBytes = 0;
 }
 
 bool PlaybackEngine::isFinished() const noexcept {
@@ -156,8 +129,10 @@ PlaybackEngine::Status PlaybackEngine::status() const {
             status.reasons.append(processor->reason());
         }
     }
-    // 處理順序：處理器 → 取樣率轉換 → 音量（AC-21-7），說明也照這個順序
-    if (!status.rateReason.isEmpty()) {
+    // 處理順序：處理器 → 取樣率轉換 → 音量（AC-21-7），說明也照這個順序；
+    // 調變成 DSD 時音量在轉換器之前（AC-28-4）
+    const bool volumeFirst = status.rate.state == RateConversionStatus::State::ToDsd;
+    if (!status.rateReason.isEmpty() && !volumeFirst) {
         status.bitPerfect = false;
         status.reasons.append(status.rateReason);
     }
@@ -166,6 +141,10 @@ PlaybackEngine::Status PlaybackEngine::status() const {
         status.bitPerfect = false;
         status.volumeReason = m_volume.reason();
         status.reasons.append(status.volumeReason);
+    }
+    if (!status.rateReason.isEmpty() && volumeFirst) {
+        status.bitPerfect = false;
+        status.reasons.append(status.rateReason);
     }
     return status;
 }
@@ -211,9 +190,12 @@ qint64 PlaybackEngine::render(std::byte* dest, qint64 frames) noexcept {
 }
 
 bool PlaybackEngine::hasRoomForChunk() const noexcept {
-    const qint64 chunkFrames = m_activeDsdSink ? m_activeDsdSink->maxOutputFrames(kChunkFrames)
-                               : m_converting  ? m_convertCapacity
-                                               : kChunkFrames;
+    // 調變成 DSD：轉換器一次吐出的 DSD 框再經包裝器
+    const qint64 chunkFrames =
+        m_activeDsdSink
+            ? m_activeDsdSink->maxOutputFrames(m_converting ? m_convertCapacity : kChunkFrames)
+        : m_converting ? m_convertCapacity
+                       : kChunkFrames;
     return m_ring->writable() >= static_cast<std::size_t>(chunkFrames * m_outputFrameBytes);
 }
 
@@ -256,7 +238,7 @@ bool PlaybackEngine::produceChunk() {
             prefetchNext();
         }
     }
-    if (m_activeDsdSink) {
+    if (m_activeDsdSink && !m_converting) {
         produceDsdChunk(frames);
         return true;
     }
@@ -266,6 +248,14 @@ bool PlaybackEngine::produceChunk() {
         for (const auto& processor : m_processors) {
             if (processor->isActive()) {
                 processor->process(m_floatBuffer.data(), frames, format.channels);
+            }
+        }
+        if (m_activeDsdSink) {
+            // 調變成 DSD：調變後的位元流不能調音量，音量在轉換器之前以 PCM 處理（AC-28-4）
+            if (m_volume.isMuted()) {
+                std::fill_n(m_floatBuffer.data(), frames * format.channels, 0.0);
+            } else if (m_volume.isActive()) {
+                m_volume.process(m_floatBuffer.data(), frames, format.channels);
             }
         }
         // 出錯時停止送出、等上層重開（不是解碼結束）；要求停止時迴圈自己會結束
@@ -343,6 +333,15 @@ void PlaybackEngine::decodeLoop() {
         if (m_converterFailed.load(std::memory_order_acquire)) {
             // 轉換器出錯：不再送轉換後的資料，等上層關掉轉換器、從目前位置重開（AC-20-7）
             std::this_thread::sleep_for(kFullWait);
+            continue;
+        }
+        if (m_prefill == Prefill::EndReached) {
+            // 預填時解到曲尾：後端已經在送，這裡 drain 轉換器的尾巴再換曲（或結束）
+            m_prefill = Prefill::Off;
+            if (!advanceSource()) {
+                finishDecoding(m_error);
+                return;
+            }
             continue;
         }
         if (m_reopenPending) {

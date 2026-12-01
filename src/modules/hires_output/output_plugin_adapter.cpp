@@ -112,6 +112,9 @@ public:
             return failed(result, "open");
         }
         m_lastErrorKind = OutputErrorKind::Other;
+        // 外掛只在開著時知道能力（ASIO）：每次開成功就記下來。升頻關著時引擎不問，不在這裡記的話，
+        // 之後打開升頻、裝置關著時就問不到（T-158）
+        (void)deviceCaps(requested.channels);
         return fromC(actual);
     }
 
@@ -155,6 +158,13 @@ public:
                 caps.rates.append(c.rates[i]);
             }
             caps.maxBits = c.maxBits;
+            // 原生 DSD 的位元率（T-157）：後來加的欄位，外掛沒填（舊外掛不認得這一欄）就是不知道
+            if (AURALIS_HAS_FIELD(&c, AuralisDeviceCaps, dsdRateCount) && c.dsdRates != nullptr) {
+                caps.dsdRates.reserve(static_cast<qsizetype>(c.dsdRateCount));
+                for (uint32_t i = 0; i < c.dsdRateCount; ++i) {
+                    caps.dsdRates.append(c.dsdRates[i]);
+                }
+            }
         }
         // 外掛只知道開啟中的裝置（ASIO 不為了問能力另外 init 驅動）：關著時沿用這個裝置上次問到的，
         // 換曲時引擎開裝置前就有能力，不用再為了它重開

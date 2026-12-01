@@ -11,6 +11,9 @@
 #include "shell/plugins_controller.h"
 #include "single_instance.h"
 #include "soak.h"
+#ifdef AURALIS_DEV_BUILD
+#include "offline_render.h"
+#endif
 
 #include <QCommandLineParser>
 #include <QDir>
@@ -109,6 +112,11 @@ int main(int argc, char* argv[]) {
     parser.addOptions({dataDirOption, selfCheckOption, probeOutputOption, soakOption, soakDsdOption,
                        soakFullscreenOption, benchAlbumWallOption, pageOption, screenshotOption,
                        sizeOption, themeOption, outOption});
+#ifdef AURALIS_DEV_BUILD
+    // 離線算圖（AC-26-2）只有開發建置有；輸出檔沿用 --out
+    const auralis::app::OfflineRenderOptions renderOptions;
+    renderOptions.addTo(parser);
+#endif
     parser.addPositionalArgument(
         QStringLiteral("路徑"),
         QStringLiteral("加到佇列並開始播放的音樂檔或資料夾（資料夾含子資料夾，.cue 展開成各軌）"),
@@ -186,6 +194,25 @@ int main(int argc, char* argv[]) {
         gui.paths.append(auralis::core::absoluteUserPath(argument, workingDir));
     }
 
+#ifdef AURALIS_DEV_BUILD
+    std::optional<auralis::app::OfflineRenderRequest> render;
+    if (renderOptions.requested(parser)) {
+        auto request = renderOptions.read(parser, parser.value(outOption), workingDir);
+        if (request && (selfCheck || !gui.screenshotPage.isEmpty() || !gui.paths.isEmpty())) {
+            request = auralis::Error{
+                QStringLiteral("--render 不能和 --self-check、--screenshot 或要播放的路徑同時用"),
+                0, QStringLiteral("main")};
+        }
+        if (!request) {
+            printTo(stderr, request.error().message.toUtf8() + '\n');
+            return auralis::app::kRenderRejected;
+        }
+        render = request.value();
+    }
+#else
+    const bool render = false;
+#endif
+
     const auto inputs = auralis::core::currentDataDirInputs(parser.value(dataDirOption));
     const auto dataDir = auralis::core::resolveDataDir(inputs);
     if (!dataDir) {
@@ -200,7 +227,7 @@ int main(int argc, char* argv[]) {
     // 單一執行個體（AC-11-5）：同一個資料夾已有開著的視窗時，把路徑交給它就結束，
     // 不碰設定、資料庫與日誌。自我檢查與截圖是一次性的測試模式，不參與
     std::unique_ptr<auralis::app::SingleInstance> instance;
-    if (!selfCheck && gui.screenshotPage.isEmpty()) {
+    if (!selfCheck && gui.screenshotPage.isEmpty() && !render) {
         instance = std::make_unique<auralis::app::SingleInstance>(dataDir.value());
         if (!instance->isPrimary()) {
             if (instance->forward(gui.paths)) {
@@ -251,7 +278,13 @@ int main(int argc, char* argv[]) {
         auralis::ui::PluginsController::setInstance(&pluginsUi);
         auralis::core::ModuleManager modules(services, settingsPath);
 
-        if (selfCheck) {
+#ifdef AURALIS_DEV_BUILD
+        if (render) {
+            exitCode = auralis::app::runOfflineRender(*render, services, modules, dataDir.value(),
+                                                      settingsPath);
+        } else
+#endif
+            if (selfCheck) {
             // 封面牆量測要開主視窗：runGui 建好視窗後才啟動模組，量完結束事件迴圈
             // --soak --fullscreen 也要開主視窗：soak 在 runGui 裡的另一條執行緒跑（DSD 經進階輸出
             // 模組註冊的包裝器，模組在 runGui 裡才啟動，所以跑的時候才取）

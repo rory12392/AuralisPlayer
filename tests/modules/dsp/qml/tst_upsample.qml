@@ -5,7 +5,7 @@ import Auralis.Dsp
 
 // 升頻的畫面（S-16 第 3a 項「升頻」、S-14 升頻那一列，T-134）：設定頁與輸出面板兩處同步、
 // 上限取樣率、兩個以上外掛時的擇一、外掛不可用的原因與「外掛設定」、上次選的沒載入、
-// 狀態行的幾種情況、外掛出錯時兩處一起取消勾選與通知列；等化器改了會請引擎重做（AC-21-6）。
+// 狀態行的幾種情況（含 PCM 轉 DSD，T-154）、外掛出錯時兩處一起取消勾選與通知列；等化器改了會請引擎重做（AC-21-6）。
 // upProbe.restart 模擬下一次啟動（已載入的外掛、外掛清單的狀態、設定）。
 Item {
     id: root
@@ -184,6 +184,18 @@ Item {
             upProbe.convert(0, 0, 0)
             verify(!status().visible)
             verify(!panelStatus().visible)
+        }
+
+        // PCM 轉 DSD（AC-28-5）：設定頁寫「目前這首 … （調變）」，面板只寫轉換；關閉後不顯示
+        function test_i_toDsdStatus() {
+            Upsample.enabled = true
+            upProbe.convert(4, 44100, 5644800)
+            verify(status().visible)
+            compare(status().text, "目前這首 44.1 kHz → DSD128（調變）")
+            verify(panelStatus().visible)
+            compare(panelStatus().text, "44.1 kHz → DSD128")
+            upProbe.convert(0, 0, 0)
+            verify(!status().visible)
         }
 
         // 外掛出錯（AC-20-7）：兩處一起取消勾選，通知列照規格寫，動作開設定頁的音訊處理分區
