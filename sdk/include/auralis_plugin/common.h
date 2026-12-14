@@ -2,6 +2,8 @@
  *
  * 只用 C 型別，C 與 C++ 都能編。外掛 DLL 只匯出一個函式 auralis_plugin_entry2，
  * 回傳 AuralisPluginInfo；依 type 的能力表在 output.h、dsp.h。
+ * 給外掛作者的說明（生命週期、即時路徑規則、plugin.json 與安裝）在 sdk/README.md 與 sdk/docs/；
+ * 和這些註解不一致時以註解為準。
  *
  * 向後相容的規則（之後的版本照這個加欄位，不改既有欄位）：
  * - 每個結構的第一個欄位是 structSize，填 sizeof(這個結構)（建置時的版本）。

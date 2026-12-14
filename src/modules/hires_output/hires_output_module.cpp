@@ -20,9 +20,11 @@
 #include <auralis/ui_registry.h>
 
 #include <QCoreApplication>
+#include <QStringList>
 #include <QUrl>
 #include <QtQml/qqmlextensionplugin.h>
 
+#include <algorithm>
 #include <memory>
 #include <vector>
 
@@ -55,13 +57,17 @@ public:
         // output 類型的外掛（T-103，第一個是 ASIO 外掛）：核心在模組啟動前載入完。
         // 有能收原生 DSD 的外掛時，DSD 輸出方式的「原生 DSD」才可選（沒有時停用，原因「需要 ASIO
         // 外掛」）
-        std::vector<const AuralisOutputPluginApi*> outputPlugins;
+        // 第三方外掛（T-179）也算：宣告原生 DSD 的第三方外掛一樣讓「原生 DSD」可選
+        std::vector<LoadedPlugin> outputPlugins;
         bool nativeDsd = false;
         for (const LoadedPlugin& plugin : host.plugins().loaded(PluginType::Output)) {
             const auto* output = static_cast<const AuralisOutputPluginApi*>(plugin.api);
-            outputPlugins.push_back(output);
+            outputPlugins.push_back(plugin);
             nativeDsd = nativeDsd || pluginNativeDsd(*output);
         }
+        // 官方的先註冊，第三方的名稱才能避開它們（T-179）
+        std::stable_partition(outputPlugins.begin(), outputPlugins.end(),
+                              [](const LoadedPlugin& plugin) { return !plugin.thirdParty; });
         // DSD 輸出方式（T-36）：依 OUT/dsdMode 與輸出路徑註冊包裝器（建立時還沒有播放），
         // 之後換方式或換輸出時由它換；設定頁與輸出面板的區塊經 QML 單例 DsdOutput 操作它
         m_dsdMode =
@@ -122,9 +128,20 @@ public:
         // 外掛提供的輸出路徑。沒有安裝外掛時不註冊（輸出清單沒有 ASIO，AC-03-0）；
         // 有外掛但沒有安裝 ASIO 驅動時這個路徑沒有裝置，輸出清單也不出現 ASIO、不報錯（AC-03-1）
         // 外掛建立工廠回傳錯誤碼時只少這個輸出路徑（轉接層記日誌，AC-20-7），其他照常
-        for (const AuralisOutputPluginApi* output : outputPlugins) {
-            auto factory = createPluginFactory(*output, host.platformWindow().hwnd(), notice);
+        // 第三方外掛（T-179）：輸出路徑用它自己的名稱、標成第三方；OutputRegistry::add 同名會取代，
+        // 所以和核心、官方（ASIO 一律保留）或先註冊的路徑同名時改成「名稱（id）」
+        QStringList taken{QStringLiteral("WASAPI 獨占"), QStringLiteral("WASAPI 共享"),
+                          QStringLiteral("ASIO")};
+        for (const LoadedPlugin& plugin : outputPlugins) {
+            const auto& output = *static_cast<const AuralisOutputPluginApi*>(plugin.api);
+            PluginOrigin origin;
+            if (plugin.thirdParty) {
+                origin = {true, thirdPartyPathName(plugin.name, plugin.id, taken)};
+            }
+            auto factory =
+                createPluginFactory(output, host.platformWindow().hwnd(), notice, origin);
             if (factory) {
+                taken.append(factory.value()->name());
                 host.outputs().add(std::move(factory).value());
             }
         }

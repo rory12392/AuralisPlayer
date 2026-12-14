@@ -109,11 +109,14 @@ Item {
             compare(upProbe.maxRate(), 192000)
         }
 
-        // 外掛不可用：兩處的開關停用、寫原因，「外掛設定」捲到外掛分區（AC-20-0）
+        // 外掛不可用：兩處的開關停用、寫原因（依核心的外掛狀態，T-183），「外掛設定」捲到外掛分區（AC-20-0）
         function test_c_unavailableReasons() {
             const cases = [
                 ["disabled", "升頻外掛已停用，可以在「外掛」分區啟用。", "升頻外掛已停用"],
                 ["version", "升頻外掛版本不符，請重新安裝主程式。", "升頻外掛版本不符"],
+                ["initFailed", "升頻外掛初始化失敗，已停用。", "升頻外掛初始化失敗"],
+                ["suspectedCrash", "升頻外掛疑似造成當掉，已停用。", "升頻外掛疑似造成當掉"],
+                ["fileChanged", "升頻外掛檔案已變更，未載入。", "升頻外掛檔案已變更"],
                 ["file", "升頻外掛檔案不符或損毀。", "升頻外掛檔案不符或損毀"],
                 ["", "升頻外掛檔案不符或損毀。", "升頻外掛檔案不符或損毀"],
             ]
@@ -132,6 +135,9 @@ Item {
             compare(find(settings, "upsampleReason").color, Theme.inkMuted)
             // Column 在下一次繪製前才重新排位置：等排好再點
             waitForRendering(settings)
+            let saved = false
+            settingsFrame.grabToImage(r => { saved = r.saveToFile(shotDir + "/t-183-disabled.png") })
+            tryVerify(() => saved, 3000)
             mouseClick(find(settings, "upsamplePluginSettings"))
             tryCompare(Navigator, "currentPage", "settings")
             compare(Navigator.params.section, "plugins")
@@ -150,6 +156,24 @@ Item {
             plugins.choose(1)
             compare(Upsample.pluginIndex, 1)
             compare(upProbe.converterName(), "研究用升頻")
+        }
+
+        // 第三方升頻外掛照「升頻外掛」擇一列出，名稱後接「（第三方）」（S-16 第 3a 項，T-183）
+        function test_k_thirdPartyLabel() {
+            upProbe.restart(["official", "third"], "enabled", true, "")
+            const plugins = find(settings, "upsamplePlugin")
+            verify(find(settings, "upsamplePluginRow").visible)
+            compare(plugins.model.length, 2)
+            compare(plugins.model[0].text, "升頻（libsoxr）")
+            compare(plugins.model[1].text, "第三方升頻（第三方）")
+            plugins.choose(1)
+            compare(upProbe.converterName(), "第三方升頻")
+            // 選中項的底色與文字有轉場：等轉場結束再截
+            wait(600)
+            waitForRendering(settings)
+            let saved = false
+            settingsFrame.grabToImage(r => { saved = r.saveToFile(shotDir + "/t-183-third-party.png") })
+            tryVerify(() => saved, 3000)
         }
 
         // 上次選的沒載入：升頻關閉、不自動換，狀態行說明；重新勾選才用載入的那一個
@@ -184,6 +208,20 @@ Item {
             upProbe.convert(0, 0, 0)
             verify(!status().visible)
             verify(!panelStatus().visible)
+        }
+
+        // 外掛不處理這個格式（T-197，核心 Unsupported）：設定頁與面板各自的文字，截圖留證
+        function test_j_unsupportedStatus() {
+            Upsample.enabled = true
+            upProbe.convert(5, 44100, 44100)
+            compare(status().text, "目前這首不升頻：升頻外掛不處理這個格式")
+            compare(panelStatus().text, "不升頻：外掛不處理這個格式")
+            let saved = 0
+            settingsFrame.grabToImage(r => { if (r.saveToFile(shotDir + "/t-197-settings.png")) ++saved })
+            panelFrame.grabToImage(r => { if (r.saveToFile(shotDir + "/t-197-panel.png")) ++saved })
+            tryVerify(() => saved === 2, 3000)
+            upProbe.convert(0, 0, 0)
+            verify(!status().visible)
         }
 
         // PCM 轉 DSD（AC-28-5）：設定頁寫「目前這首 … （調變）」，面板只寫轉換；關閉後不顯示

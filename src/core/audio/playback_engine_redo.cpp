@@ -76,6 +76,7 @@ bool PlaybackEngine::redoBuffer(bool volume) {
     }
     m_sourceFrame = target;
     m_writtenFrames = junction;
+    m_monitor.rewind(junction);
     m_processedUntil = std::min(m_processedUntil, junction);
     if (m_segmentLeft >= 0) {
         m_segmentLeft += dropped;

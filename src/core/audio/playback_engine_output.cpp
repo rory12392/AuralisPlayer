@@ -15,21 +15,18 @@ namespace {
 /// 環形緩衝的長度（秒）：要蓋過介面卡頓、掃描等造成的解碼延遲。
 constexpr int kBufferMilliseconds = 500;
 
-/// 處理器以外、輸出路徑本身改變訊號的原因（AC-02-3）：後端（共享模式）、DSD 包裝器（轉 PCM）、
-/// 裝置不收浮點時浮點來源被轉成整數（有損格式在獨占模式）。
+/// 處理器以外、輸出端改變訊號的原因（AC-02-3）：裝置不收浮點時浮點被轉成整數（有損格式在獨占模式）、
+/// 後端（共享模式）。都在處理器、升頻與音量之後發生，所以排在原因的最後（T-194）。
+/// DSD 包裝器轉 PCM 發生在處理器之前，另外記在 dsdReason。
 QStringList pathReasons(const PlaybackEngine::Status& status, const IOutputBackend& backend,
                         const DsdSink* dsdSink) {
     QStringList reasons;
-    if (const QString change = backend.signalChange(); !change.isEmpty()) {
-        reasons << change;
-    }
-    if (dsdSink != nullptr) {
-        if (const QString reason = dsdSink->reason(); !reason.isEmpty()) {
-            reasons << reason;
-        }
-    } else if (status.outputFormat.isFloat && !status.deviceFormat.isFloat) {
+    if (dsdSink == nullptr && status.outputFormat.isFloat && !status.deviceFormat.isFloat) {
         reasons << QCoreApplication::translate("PlaybackEngine", "浮點轉成 %1 bit 整數")
                        .arg(status.deviceFormat.bits);
+    }
+    if (const QString change = backend.signalChange(); !change.isEmpty()) {
+        reasons << change;
     }
     return reasons;
 }
@@ -131,6 +128,7 @@ Result<PlaybackEngine::Status> PlaybackEngine::openOutput(const AudioFormat& sou
     }
     status.deviceFormat = device.value();
     status.pathReasons = pathReasons(status, backend, dsdSink.get());
+    status.dsdReason = dsdSink ? dsdSink->reason() : QString();
     applyPlan(status, plan);
     m_activeDsdSink = std::move(dsdSink);
 
@@ -155,6 +153,17 @@ Result<PlaybackEngine::Status> PlaybackEngine::openOutput(const AudioFormat& sou
     m_fadeFrames = 0;
     m_fadePos = 0;
     m_outputFrameBytes = outputFrameBytes;
+    // 輸出監看：送到裝置的是 PCM 才給資料（DSD 轉 PCM 是 PCM）；DoP、原生 DSD 直通與轉換器調變成
+    // DSD 只回報沒有資料（AC-23-4，D-233）
+    using MonitorKind = OutputMonitorImpl::Kind;
+    MonitorKind monitorKind = MonitorKind::Pcm;
+    if (m_activeDsdSink) {
+        monitorKind = m_converting                       ? MonitorKind::ConverterDsd
+                      : m_activeDsdSink->convertsToPcm() ? MonitorKind::Pcm
+                                                         : MonitorKind::DsdPassthrough;
+    }
+    m_monitor.configure(monitorKind, status.outputFormat,
+                        static_cast<qint64>(m_ring->capacity()) / outputFrameBytes);
     prepareSilence();
     {
         const std::lock_guard lock(m_stateMutex);

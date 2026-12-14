@@ -272,6 +272,16 @@ int main(int argc, char* argv[]) {
             auralis::core::officialPlugins(),
             QCoreApplication::applicationDirPath() + QStringLiteral("/plugins"));
         plugins.loadAll(services.plugins);
+        // 第三方外掛的當掉偵測（AC-25-3，T-177）：模組啟動完才算初始化完成；播放中時記下
+        // 使用中的第三方外掛（UI 執行緒依播放狀態寫標記，即時回呼不做 I/O）
+        services.modulesStarted = [&plugins] {
+            plugins.modulesStarted();
+        };
+        const QObject crashWatch;
+        QObject::connect(&services.playback, &auralis::PlaybackService::stateChanged, &crashWatch,
+                         [&plugins](auralis::PlaybackService::State state) {
+                             plugins.setPlaying(state == auralis::PlaybackService::State::Playing);
+                         });
         // 設定頁的「外掛」分區（QML 單例 Plugins）用同一份外掛管理（T-104）
         auralis::ui::PluginsController pluginsUi(auralis::ui::PluginsBackend::from(plugins),
                                                  &services.dialogs);
@@ -358,6 +368,8 @@ int main(int argc, char* argv[]) {
             exitCode = auralis::app::runGui(gui, services, modules, settingsPath, sinceStart);
         }
         modules.stopAll();
+        // 正常結束：播放中標記不留到下次（停在播放中就關程式時不會有停止的訊號）
+        plugins.setPlaying(false);
     }
 
     qCInfo(lcApp) << "結束，結束碼" << exitCode;

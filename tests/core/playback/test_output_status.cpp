@@ -206,3 +206,31 @@ TEST_CASE("AC-02-2：WASAPI 之前被佔用過，再按播放成功開啟後的�
     CHECK(f.service.outputStatus().error.isEmpty());
     f.service.stop();
 }
+
+TEST_CASE("AC-02-3（T-194）：共享模式排在音量之後；暫停中改音量時照原位換掉、插入或拿掉") {
+    Fixture f;
+    f.device("a").signalChange = QStringLiteral("共享模式");
+    const TrackRef a = f.add("a", 20.0);
+    f.service.playFrom({a}, 0);
+    f.service.waitForStart();
+    REQUIRE(f.service.state() == State::Playing);
+    CHECK(f.service.outputStatus().reasons == QStringList{QStringLiteral("共享模式")});
+    f.service.setVolume(70);
+    CHECK(f.service.outputStatus().reasons ==
+          QStringList{QStringLiteral("音量 70%"), QStringLiteral("共享模式")});
+
+    f.service.pause();
+    REQUIRE(f.service.state() == State::Paused);
+    f.service.setVolume(40);
+    CHECK(f.service.outputStatus().reasons ==
+          QStringList{QStringLiteral("音量 40%"), QStringLiteral("共享模式")});
+    // 回到 100% 時拿掉音量那一項，共享模式留著
+    f.service.setVolume(100);
+    CHECK(f.service.outputStatus().reasons == QStringList{QStringLiteral("共享模式")});
+    CHECK_FALSE(f.service.outputStatus().bitPerfect);
+    // 暫停前沒有音量那一項時，插在輸出端的原因之前
+    f.service.setVolume(55);
+    CHECK(f.service.outputStatus().reasons ==
+          QStringList{QStringLiteral("音量 55%"), QStringLiteral("共享模式")});
+    f.service.stop();
+}

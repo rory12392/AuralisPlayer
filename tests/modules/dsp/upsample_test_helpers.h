@@ -8,8 +8,10 @@
 #include <auralis/audio_processor.h>
 #include <auralis/navigator.h>
 #include <auralis/notifier.h>
+#include <auralis/plugins.h>
 #include <auralis_plugin/dsp.h>
 
+#include <QHash>
 #include <QString>
 #include <QVariantMap>
 
@@ -211,6 +213,23 @@ inline mod::dsp::UpsamplePlugin officialPlugin() {
 inline mod::dsp::UpsamplePlugin researchPlugin() {
     return {QStringLiteral("ResearchUpsampler"), QStringLiteral("研究用升頻"), fakeUpsamplerApi()};
 }
+
+/// 第三方的假升頻外掛（T-183：擇一清單的名稱後接「（第三方）」）。
+inline mod::dsp::UpsamplePlugin thirdPartyPlugin() {
+    return {QStringLiteral("ThirdUpsampler"), QStringLiteral("第三方升頻"), fakeUpsamplerApi(),
+            true};
+}
+
+/// 假的外掛登錄（T-183）：只回狀態；states 沒有的 id 是 NotInstalled（和核心相同）。
+class FakePluginRegistry final : public PluginRegistry {
+public:
+    QList<LoadedPlugin> loaded(PluginType) const override { return {}; }
+    PluginState status(const QString& id) const override {
+        return states.value(id, PluginState::NotInstalled);
+    }
+
+    QHash<QString, PluginState> states;
+};
 
 /// 記下交給處理器鏈的轉換器與重做請求。
 class FakeProcessorChain final : public ProcessorChain {

@@ -25,7 +25,9 @@ Item {
 
     // 開頁參數 {artist}（T-25；右鍵「前往藝人」、核心 T-27 的正在播放面板）：選中該藝人，
     // 找不到時「全部藝人」。離開這一頁時 Navigator.params 會先換成下一頁的，所以只在這一頁是目前頁時跟著換
-    readonly property var artistParam: Navigator.currentPage === "library/artists" ? Navigator.params.artist : undefined
+    // （T-200：藝人是音樂庫頁的分頁，用舊 id library/artists 或 library {tab: artists} 開）
+    readonly property var artistParam: LibraryTabs.tabForPage(Navigator.currentPage, Navigator.params) === "artists"
+                                       ? Navigator.params.artist : undefined
     onArtistParamChanged: {
         if (artistParam !== undefined)
             LibraryArtists.selectArtist(String(artistParam))

@@ -226,6 +226,14 @@ public:
         status.error = error;
         setOutputStatus(status);
     }
+    /// 改目前輸出狀態的來源與送到 DAC 的取樣率、位元深度（升頻時兩邊不同，T-194）。
+    Q_INVOKABLE void setOutputRates(quint32 sourceRate, quint16 sourceBits, quint32 deviceRate,
+                                    quint16 deviceBits) {
+        OutputStatus status = m_output;
+        status.sourceFormat = {sourceRate, sourceBits, 32, 2, false, 0};
+        status.deviceFormat = {deviceRate, deviceBits, 32, 2, false, 0};
+        setOutputStatus(status);
+    }
     void setOutputStatus(const OutputStatus& status) {
         m_output = status;
         emit outputStatusChanged(status);

@@ -38,6 +38,7 @@ Button {
                 elide: Text.ElideRight
             }
             Text {
+                id: formatText
                 objectName: "outputFormatText"
                 visible: text.length > 0
                 width: parent.width
@@ -48,19 +49,43 @@ Button {
             }
         }
 
+        // 原因很長時（P-117）標籤在按鈕內截斷：最多用到第二行（取樣率／位元深度）完整留下之後的寬度，
+        // 第一行（路徑與裝置）照舊省略。StatusTag 本身不截斷，所以這裡先算好截斷後的文字。
+        // label 字型有字距，TextMetrics 的 elidedText 沒算進字距（截完仍會超出），所以逐字量 advanceWidth
+        FontMetrics {
+            id: tagFont
+            font: Theme.label
+        }
+        function elideTag(full, available) {
+            if (tagFont.advanceWidth(full) <= available)
+                return full
+            let length = full.length
+            while (length > 0 && tagFont.advanceWidth(full.slice(0, length) + "…") > available)
+                --length
+            return full.slice(0, length) + "…"
+        }
+
         StatusTag {
             id: tag
             objectName: "outputStatusTag"
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
-            text: button.compact ? "" : Output.statusText
+            text: button.compact ? ""
+                                 : parent.elideTag(Output.statusText,
+                                                   parent.width - Theme.space3 - formatText.implicitWidth
+                                                   - tag.dotSize - tag.spacing)
             variant: Output.statusVariant
         }
     }
 
+    // 截斷時完整原因在 ToolTip（可讀名稱本來就是整段）
+    readonly property bool tagElided: !compact && tag.text !== Output.statusText
+
     ToolTip {
-        visible: button.compact && (button.hovered || button.visualFocus) && !Output.panelOpen
-        text: Output.accessibleText
+        objectName: "outputToolTip"
+        visible: (button.compact || button.tagElided) && (button.hovered || button.visualFocus)
+                 && !Output.panelOpen
+        text: button.compact ? Output.accessibleText : Output.statusText
     }
 
     OutputPanel {

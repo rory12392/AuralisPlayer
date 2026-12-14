@@ -19,7 +19,7 @@ Q_DECLARE_LOGGING_CATEGORY(lcAsio)
 
 namespace auralis::mod::out {
 
-bool AsioBackend::tryNativeDsd(quint32 dsdRate, long channels) {
+Result<bool> AsioBackend::tryNativeDsd(quint32 dsdRate, long channels) {
     // 只看 kAsioSetIoFormat 的結果（T-30：kAsioCanDoIoFormat 與 canSampleRate 都不可信）；
     // PCM 狀態下設 DSD 位元率會回 ASE_NoClock，所以先切格式再設位元率
     if (!setAsioIoFormat(m_driver, true)) {
@@ -28,10 +28,14 @@ bool AsioBackend::tryNativeDsd(quint32 dsdRate, long channels) {
         return false;
     }
     m_ioFormatDsd = true;
-    const auto giveUp = [this](const char* why) {
+    const auto giveUp = [this](const char* why) -> Result<bool> {
         qCWarning(lcAsio).noquote()
             << "ASIO 原生 DSD 無法使用（" << why << "），改送 DoP：" << m_entry.name;
-        m_ioFormatDsd = !setAsioIoFormat(m_driver, false);
+        if (setAsioIoFormat(m_driver, false)) {
+            m_ioFormatDsd = false;
+        } else if (auto reopened = reopenInPcm(); !reopened) {
+            return reopened.error(); // 切不回 PCM 時重開驅動（T-195）
+        }
         return false;
     };
     if (m_driver->setSampleRate(static_cast<ASIOSampleRate>(dsdRate)) != ASE_OK) {

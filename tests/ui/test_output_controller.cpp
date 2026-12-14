@@ -10,6 +10,9 @@
 
 #include <QSignalSpy>
 
+#include <memory>
+#include <utility>
+
 using auralis::AudioFormat;
 using auralis::OutputStatus;
 using auralis::core::NotifierImpl;
@@ -185,4 +188,60 @@ TEST_CASE("AC-02-6：記住的輸出裝置不在時狀態列的說明，使用�
     output.select(2);
     CHECK(output.notice().isEmpty());
     CHECK(changed.size() == 2);
+}
+
+namespace {
+
+/// 第三方輸出外掛的假工廠（OUT 的包裝是 T-179）：只看名稱與 thirdParty()。
+class FakeFactory final : public auralis::IOutputBackendFactory {
+public:
+    FakeFactory(QString name, bool thirdParty)
+        : m_name(std::move(name)), m_thirdParty(thirdParty) {}
+    QString name() const override { return m_name; }
+    QList<auralis::OutputDevice> devices() override { return {}; }
+    auralis::Result<std::unique_ptr<auralis::IOutputBackend>> create(const QString&) override {
+        return auralis::Error{QStringLiteral("假工廠")};
+    }
+    bool thirdParty() const override { return m_thirdParty; }
+
+private:
+    QString m_name;
+    bool m_thirdParty;
+};
+
+} // namespace
+
+// AC-25-2（T-178）
+TEST_CASE("AC-25-2：第三方輸出的裝置名接「（第三方）」，沒有說明時寫「第三方輸出」") {
+    FakePlaybackService service;
+    FakeOutputs outputs;
+    outputs.options.append(
+        {QStringLiteral("我的輸出"), QStringLiteral("p1"), QStringLiteral("Spring 3"), {}});
+    outputs.options.append({QStringLiteral("另一個輸出"), QStringLiteral("p2"),
+                            QStringLiteral("喇叭"), QStringLiteral("最高 384 kHz")});
+    const QList<std::shared_ptr<auralis::IOutputBackendFactory>> factories{
+        std::make_shared<FakeFactory>(QStringLiteral("WASAPI 獨占"), false),
+        std::make_shared<FakeFactory>(QStringLiteral("我的輸出"), true),
+        std::make_shared<FakeFactory>(QStringLiteral("另一個輸出"), true)};
+    auto hooks = outputs.hooks();
+    hooks.list = [list = std::move(hooks.list), factories] {
+        return auralis::ui::markThirdParty(list(), factories);
+    };
+    NotifierImpl notifier;
+    OutputController output(service, &notifier, std::move(hooks));
+    output.waitForDevices();
+    REQUIRE(output.devices().size() == 5);
+    // 官方的照舊
+    CHECK(row(output, 1).value(QStringLiteral("device")).toString() == QStringLiteral("喇叭"));
+    CHECK(row(output, 1).value(QStringLiteral("note")).toString() == QStringLiteral("位元完美"));
+    CHECK(row(output, 3).value(QStringLiteral("path")).toString() == QStringLiteral("我的輸出"));
+    CHECK(row(output, 3).value(QStringLiteral("device")).toString() ==
+          QStringLiteral("Spring 3（第三方）"));
+    CHECK(row(output, 3).value(QStringLiteral("note")).toString() == QStringLiteral("第三方輸出"));
+    CHECK(row(output, 3).value(QStringLiteral("noteTone")).toString() == QStringLiteral("muted"));
+    // 外掛有回報能力說明時用它
+    CHECK(row(output, 4).value(QStringLiteral("device")).toString() ==
+          QStringLiteral("喇叭（第三方）"));
+    CHECK(row(output, 4).value(QStringLiteral("note")).toString() ==
+          QStringLiteral("最高 384 kHz"));
 }

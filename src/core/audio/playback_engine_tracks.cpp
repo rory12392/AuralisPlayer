@@ -285,6 +285,8 @@ bool PlaybackEngine::handleSeek() {
         m_marks.assign(1, TrackMark{m_seekToken.load(std::memory_order_relaxed),
                                     rendered - toOutputFrames(frame) + latency});
         m_writtenFrames = rendered;
+        // 輸出監看換世代：跳轉前的資料不再接續
+        m_monitor.restart(rendered);
         m_trackWriteStart = rendered;
         m_gainSettledAt = rendered;
         m_processedUntil = rendered;

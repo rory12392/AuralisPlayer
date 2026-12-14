@@ -32,7 +32,7 @@ quint16 sampleBits(ASIOSampleType type) {
 
 } // namespace
 
-void AsioBackend::readCaps() {
+Result<bool> AsioBackend::readCaps() {
     m_caps = {};
     for (const quint32 rate :
          {44100u, 48000u, 88200u, 96000u, 176400u, 192000u, 352800u, 384000u, 705600u, 768000u}) {
@@ -47,15 +47,15 @@ void AsioBackend::readCaps() {
     if (m_driver->getChannelInfo(&info) == ASE_OK) {
         m_caps.maxBits = sampleBits(info.type);
     }
-    readNativeDsdRates();
+    return readNativeDsdRates();
 }
 
-void AsioBackend::readNativeDsdRates() {
+Result<bool> AsioBackend::readNativeDsdRates() {
     // 原生 DSD 的位元率（T-157，AC-28-4）：判斷照原生 DSD 開啟的做法，只信 kAsioSetIoFormat 與
     // DSD 狀態下的 setSampleRate（canSampleRate 在 PCM 狀態對清單外的 DSD 倍率也回 ASE_OK）。
     // 問完切回 PCM，open 接著照 PCM 或原生 DSD 協商；驅動不接受切換時是空的（不知道）
     if (!setAsioIoFormat(m_driver, true)) {
-        return;
+        return true;
     }
     m_ioFormatDsd = true;
     ASIOChannelInfo info{};
@@ -68,7 +68,16 @@ void AsioBackend::readNativeDsdRates() {
             }
         }
     }
-    m_ioFormatDsd = !setAsioIoFormat(m_driver, false);
+    if (setAsioIoFormat(m_driver, false)) {
+        m_ioFormatDsd = false;
+        return true;
+    }
+    // 切不回 PCM 的驅動狀態不可信，問到的位元率也當不知道；重開驅動讓 PCM 協商照常（T-195）
+    m_caps.dsdRates.clear();
+    if (auto reopened = reopenInPcm(); !reopened) {
+        return reopened.error();
+    }
+    return true;
 }
 
 DeviceCaps AsioBackend::deviceCaps(quint16 channels) {

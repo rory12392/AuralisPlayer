@@ -73,11 +73,37 @@ Item {
         }
     }
 
+    // 目前檢視的捲動區（清單檢視的根是 Item，捲動區是它的 flickable）
+    function albumsFlickable() {
+        const list = viewLoader.item as AlbumList
+        return list ? list.flickable : viewLoader.item as Flickable
+    }
+
     function openAlbum(row) {
         const id = LibraryAlbums.albumIdAt(row)
-        // 專輯詳細頁由 T-24 登記；還沒有時 open 回傳 false，不做事
-        if (id > 0)
+        // 專輯詳細頁由 T-24 登記；還沒有時 open 回傳 false，不做事。
+        // 先記下捲動位置：返回或在詳細頁按「專輯」分頁時，這一頁重新建立後捲回原處（S-21，T-200）
+        if (id > 0) {
+            const flick = page.albumsFlickable()
+            if (flick)
+                LibraryTabs.setAlbumsScroll(flick.contentY)
             Navigator.open("library/album", { albumId: id })
+        }
+    }
+
+    // 開專輯詳細頁前記下的捲動位置（S-21）：檢視建立、版面排好之後捲回去
+    function restoreScroll() {
+        const y = LibraryTabs.takeAlbumsScroll()
+        const flick = page.albumsFlickable()
+        if (y < 0 || !flick)
+            return
+        // 等這一輪的版面排完（contentHeight）；那之前頁面被拆掉時 flick 已不在，不做事
+        Qt.callLater(() => {
+            if (flick.contentHeight === undefined)
+                return
+            flick.contentY = Math.max(flick.originY,
+                                      Math.min(y, flick.originY + flick.contentHeight - flick.height))
+        })
     }
 
     Component.onCompleted: LibraryAlbums.load()
@@ -104,6 +130,7 @@ Item {
         anchors { left: parent.left; right: parent.right; top: filterBar.bottom; bottom: parent.bottom }
         sourceComponent: LibraryAlbums.view === "list" ? listView
                          : LibraryAlbums.view === "detail" ? detailView : gridView
+        onLoaded: page.restoreScroll()
     }
 
     Component {

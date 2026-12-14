@@ -1,13 +1,15 @@
 // 音訊處理模組（DSP）的進入點。T-132：參數等化器（處理器權重 200，排在 ReplayGain 100 之後）、
 // 預設組（eq_presets）與給畫面用的 QML 單例 Equalizer（模組 Auralis.Dsp）。
 // 畫面：設定頁「音訊處理」分區與輸出面板區塊（T-133）；升頻接手（T-134）：作用中的 dsp 升頻外掛
-// 包成核心的取樣率轉換器，單例 Upsample。
+// 包成核心的取樣率轉換器，單例 Upsample。外掛處理器（T-180，US-25）：dsp 外掛的固定框數處理器包成
+// 核心的處理器（權重 300，等化器之後、升頻之前），每個一個開關，單例 PluginProcessors。
 // modules/DSP/enabled=false 時核心不呼叫 start()：處理器不註冊，播放照常直通。
 #include "eq_importer.h"
 #include "eq_preset_store.h"
 #include "eq_processor.h"
 #include "eq_shared.h"
 #include "equalizer_controller.h"
+#include "plugin_processor_controller.h"
 #include "upsample_controller.h"
 
 #include <auralis/module.h>
@@ -47,8 +49,13 @@ public:
         // 升頻（US-20）：接手這次啟動已載入的 dsp 升頻外掛，開著時把作用中的那一個包成取樣率轉換器
         m_upsample = std::make_unique<UpsampleController>(
             host.settings(), host.playback(), host.processors(), upsamplePlugins(host.plugins()),
-            &host.notifier(), &host.navigator());
+            &host.plugins(), &host.notifier(), &host.navigator());
         UpsampleController::setInstance(m_upsample.get());
+        // 外掛處理器（US-25）：這次啟動已載入、有固定框數處理表的 dsp 外掛，依名稱排序註冊
+        m_pluginProcessors = std::make_unique<PluginProcessorController>(
+            host.settings(), host.playback(), host.processors(), processorPlugins(host.plugins()),
+            &host.notifier());
+        PluginProcessorController::setInstance(m_pluginProcessors.get());
         // 設定頁「音訊處理」分區（S-16 第 3a 項）：排在 ReplayGain 20 之後、歌詞 30 之前；
         // 輸出面板區塊（S-14）排在 ReplayGain 之後。兩邊都讀單例 Equalizer，一邊改另一邊跟著變
         host.ui().addSettingsSection(
@@ -64,6 +71,12 @@ public:
         if (m_shared) {
             m_shared->setEnabled(false);
         }
+        // 外掛處理器也一樣：關掉旗標（不寫設定），工廠留在核心裡直通
+        if (m_pluginProcessors) {
+            for (int i = 0; auto shared = m_pluginProcessors->shared(i); ++i) {
+                shared->setEnabled(false);
+            }
+        }
     }
 
 private:
@@ -75,6 +88,8 @@ private:
     std::unique_ptr<EqImporter> m_importer;
     /// 升頻的設定與狀態（QML 單例 Upsample 參照它）。
     std::unique_ptr<UpsampleController> m_upsample;
+    /// 外掛處理器的開關（QML 單例 PluginProcessors 參照它）。
+    std::unique_ptr<PluginProcessorController> m_pluginProcessors;
 };
 
 } // namespace

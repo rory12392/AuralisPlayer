@@ -44,7 +44,8 @@ public:
     /// 主程式的接法：在建立 QML 引擎後、測試載入前呼叫一次。
     /// 設定頁另一個要假資料的分區（外觀的介面縮放，tst_ui_scale，T-116）也在這裡接好：
     /// quick_test_main.cpp 已到單檔 400 行上限，放不下另外的呼叫。
-    void install(QQmlEngine* engine, Dialogs* dialogs) {
+    void install(QQmlEngine* engine, Dialogs* dialogs, Notifier* notifier) {
+        m_notifier = notifier;
         m_controller = std::make_unique<ui::PluginsController>(backend(), dialogs);
         ui::PluginsController::setInstance(m_controller.get());
         engine->rootContext()->setContextProperty(QStringLiteral("pluginsProbe"), this);
@@ -71,6 +72,10 @@ public:
             status.builtin = row.value(QStringLiteral("builtin")).toBool();
             status.logoDark = row.value(QStringLiteral("logoDark")).toString();
             status.logoLight = row.value(QStringLiteral("logoLight")).toString();
+            status.thirdParty = row.value(QStringLiteral("thirdParty")).toBool();
+            status.pluginAbi = row.value(QStringLiteral("pluginAbi")).toInt();
+            status.appAbi = row.value(QStringLiteral("appAbi")).toInt();
+            status.folder = row.value(QStringLiteral("folder")).toString();
             m_plugins.append(status);
         }
         emit m_controller->changed();
@@ -84,11 +89,34 @@ public:
     }
     /// 下一個操作（匯入、移除、停用）回傳這個錯誤。
     Q_INVOKABLE void failNext(const QString& message) { m_nextError = message; }
+    /// 匯入前檢查（inspect）回的內容：{id, name, type, version, abi, appAbi, official,
+    /// importable, reason, error}；error 不是空的時回錯。沒設時是官方 ASIO 外掛（T-178）。
+    Q_INVOKABLE void setInspection(const QVariantMap& inspection) { m_inspection = inspection; }
+    /// 這次啟動被自動停用的：[{id, name, kind: "initFailed"|"suspectedCrash"}]（T-177 的資料）。
+    Q_INVOKABLE void setAutoDisabled(const QVariantList& plugins) {
+        m_autoDisabled.clear();
+        for (const auto& value : plugins) {
+            const QVariantMap row = value.toMap();
+            m_autoDisabled.append(
+                {row.value(QStringLiteral("id")).toString(),
+                 row.value(QStringLiteral("name")).toString(),
+                 row.value(QStringLiteral("kind")) == QStringLiteral("suspectedCrash")
+                     ? core::PluginCrashKind::SuspectedCrash
+                     : core::PluginCrashKind::InitFailed});
+        }
+    }
+    /// 主程式啟動時的通知（gui.cpp 的接法）；「外掛設定」記成 openSettings。
+    Q_INVOKABLE void announce() {
+        m_controller->announceAutoDisabled(*m_notifier,
+                                           [this] { log(QStringLiteral("openSettings")); });
+    }
     Q_INVOKABLE void reset() {
         m_plugins.clear();
         m_calls.clear();
         m_openedUrls.clear();
         m_nextError.clear();
+        m_inspection.clear();
+        m_autoDisabled.clear();
         emit changed();
         emit m_controller->changed();
     }
@@ -119,7 +147,8 @@ private:
         for (const auto value :
              {Status::State::Enabled, Status::State::Disabled, Status::State::VersionMismatch,
               Status::State::FileMismatch, Status::State::UnsupportedType, Status::State::Invalid,
-              Status::State::LoadFailed, Status::State::NotInstalled}) {
+              Status::State::LoadFailed, Status::State::NotInstalled, Status::State::FileChanged,
+              Status::State::InitFailed, Status::State::SuspectedCrash}) {
             if (core::toString(value) == text) {
                 return value;
             }
@@ -158,21 +187,7 @@ private:
 
     ui::PluginsBackend backend() {
         return {[this] { return m_plugins; },
-                [this](const QString& path) {
-                    log(QStringLiteral("import:") + QDir::fromNativeSeparators(path));
-                    Result<bool> result = true;
-                    if (!fail(result)) {
-                        Status status;
-                        status.id = QStringLiteral("AuralisAsio");
-                        status.name = QStringLiteral("ASIO 輸出");
-                        status.type = QStringLiteral("output");
-                        status.version = QStringLiteral("0.1.0");
-                        status.state = Status::State::NotInstalled;
-                        status.pending = Status::Pending::Install;
-                        m_plugins.append(status);
-                    }
-                    return result;
-                },
+                [this](const QString& path) { return importAs(path, false); },
                 [this](const QString& id) {
                     log(QStringLiteral("remove:") + id);
                     Result<bool> result = true;
@@ -190,13 +205,67 @@ private:
                                    enabled ? Status::Pending::Enable : Status::Pending::Disable);
                     }
                     return result;
+                },
+                [this] { return m_autoDisabled; },
+                [this](const QString& path) { return inspect(path); },
+                [this](const QString& path) { return importAs(path, true); },
+                [this](const QString& id) {
+                    log(QStringLiteral("reconfirm:") + id);
+                    Result<bool> result = true;
+                    if (!fail(result)) {
+                        setPending(id, Status::Pending::Enable);
+                    }
+                    return result;
                 }};
+    }
+
+    /// 匯入成功時加一列「重新啟動後安裝」（id 與名稱照 setInspection，沒設時是 ASIO 外掛）。
+    Result<bool> importAs(const QString& path, bool confirmed) {
+        log((confirmed ? QStringLiteral("importConfirmed:") : QStringLiteral("import:")) +
+            QDir::fromNativeSeparators(path));
+        Result<bool> result = true;
+        if (!fail(result)) {
+            Status status;
+            status.id =
+                m_inspection.value(QStringLiteral("id"), QStringLiteral("AuralisAsio")).toString();
+            status.name =
+                m_inspection.value(QStringLiteral("name"), QStringLiteral("ASIO 輸出")).toString();
+            status.type = QStringLiteral("output");
+            status.version = QStringLiteral("0.1.0");
+            status.state = Status::State::NotInstalled;
+            status.pending = Status::Pending::Install;
+            status.thirdParty = confirmed;
+            m_plugins.append(status);
+        }
+        return result;
+    }
+
+    Result<core::PluginInspection> inspect(const QString& path) const {
+        const QVariantMap& in = m_inspection;
+        if (!in.value(QStringLiteral("error")).toString().isEmpty()) {
+            return Error{in.value(QStringLiteral("error")).toString()};
+        }
+        core::PluginInspection info;
+        info.id = in.value(QStringLiteral("id"), QStringLiteral("AuralisAsio")).toString();
+        info.name = in.value(QStringLiteral("name"), QStringLiteral("ASIO 輸出")).toString();
+        info.type = in.value(QStringLiteral("type"), QStringLiteral("output")).toString();
+        info.version = in.value(QStringLiteral("version"), QStringLiteral("0.1.0")).toString();
+        info.abi = in.value(QStringLiteral("abi"), 2).toInt();
+        info.appAbi = in.value(QStringLiteral("appAbi"), 2).toInt();
+        info.folder = QFileInfo(path).absolutePath();
+        info.official = in.value(QStringLiteral("official"), true).toBool();
+        info.importable = in.value(QStringLiteral("importable"), true).toBool();
+        info.reason = in.value(QStringLiteral("reason")).toString();
+        return info;
     }
 
     QList<Status> m_plugins;
     QStringList m_calls;
     QStringList m_openedUrls;
     QString m_nextError;
+    QVariantMap m_inspection;
+    QList<core::AutoDisabledPlugin> m_autoDisabled;
+    Notifier* m_notifier = nullptr;
     std::unique_ptr<ui::PluginsController> m_controller;
 };
 

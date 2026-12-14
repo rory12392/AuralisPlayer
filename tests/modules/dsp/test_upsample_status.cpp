@@ -1,12 +1,18 @@
 // 升頻外掛的狀態訊息（T-160，AC-29-3）：外掛表的 statusMessage → 通知列。
 // 舊外掛沒有這個欄位、新欄位是 NULL 都當沒有訊息；有訊息時通知一次，同一句不重發；
 // 建立轉換器後、換曲與停止時（rateConversionChanged）與播放中約每秒一次（positionChanged）讀。
+// 外掛的狀態（T-183）：不可用的原因依核心的 PluginRegistry::status，擇一清單標示第三方。
 #include "fake_playback_service.h"
 #include "preset_test_helpers.h"
 #include "upsample_controller.h"
 #include "upsample_test_helpers.h"
 
 #include <catch2/catch_test_macros.hpp>
+
+#include <QVariantMap>
+
+#include <utility>
+#include <vector>
 
 using auralis::RateConversionStatus;
 using auralis::test::FakePlaybackService;
@@ -31,7 +37,7 @@ struct StatusSession {
             *settings, playback, chain,
             QList<UpsamplePlugin>{
                 {QStringLiteral("ResearchUpsampler"), QStringLiteral("研究用升頻"), api}},
-            &notifier, &navigator);
+            nullptr, &notifier, &navigator);
         up->setEnabled(true);
     }
 
@@ -120,6 +126,72 @@ TEST_CASE("AC-20-7：舊外掛的表沒有 statusMessage、新欄位是 NULL 時
         CHECK(s.notifier.count == 0);
         CHECK(s.up->enabled());
     }
+}
+
+// T-183：沒有升頻外掛可用時，原因依核心的外掛狀態（PluginRegistry::status），不再比對畫面文字
+TEST_CASE("AC-20-0：升頻外掛不可用的原因依核心的外掛狀態") {
+    using auralis::PluginState;
+    PresetEnv env;
+    auto settings = env.settings();
+    FakePlaybackService playback;
+    FakeProcessorChain chain;
+    FakePluginRegistry registry;
+    UpsampleController up(*settings, playback, chain, {}, &registry, nullptr, nullptr);
+    const QString official = QStringLiteral("AuralisUpsampler");
+    const std::vector<std::pair<PluginState, QString>> cases{
+        {PluginState::UserDisabled, QStringLiteral("disabled")},
+        {PluginState::VersionMismatch, QStringLiteral("version")},
+        {PluginState::InitFailed, QStringLiteral("initFailed")},
+        {PluginState::SuspectedCrash, QStringLiteral("suspectedCrash")},
+        {PluginState::FileChanged, QStringLiteral("fileChanged")},
+        {PluginState::Broken, QStringLiteral("damaged")},
+        {PluginState::Unsupported, QStringLiteral("damaged")},
+        {PluginState::NotInstalled, QStringLiteral("damaged")},
+        // 已啟用卻不在升頻外掛裡（例：只有固定框數處理表）：主程式包應該要有升頻表，當成損毀
+        {PluginState::Enabled, QStringLiteral("damaged")},
+    };
+    for (const auto& [state, kind] : cases) {
+        registry.states[official] = state;
+        up.restart({});
+        CHECK(up.reasonKind() == kind);
+    }
+    // 不在清單裡的 id（沒選過時查官方的）
+    registry.states.clear();
+    up.restart({});
+    CHECK(up.reasonKind() == QStringLiteral("damaged"));
+    // 查的是上次選的那一個
+    settings->setValue(QStringLiteral("upsample/plugin"), QStringLiteral("ThirdUpsampler"));
+    registry.states[QStringLiteral("ThirdUpsampler")] = PluginState::SuspectedCrash;
+    up.restart({});
+    CHECK(up.reasonKind() == QStringLiteral("suspectedCrash"));
+    // 有外掛可以用時沒有原因
+    up.restart({officialPlugin()});
+    CHECK(up.reasonKind().isEmpty());
+}
+
+TEST_CASE("AC-20-0：沒有外掛登錄（測試或核心沒給）時不可用的原因是損毀") {
+    PresetEnv env;
+    auto settings = env.settings();
+    FakePlaybackService playback;
+    FakeProcessorChain chain;
+    UpsampleController up(*settings, playback, chain, {}, nullptr, nullptr, nullptr);
+    CHECK(up.reasonKind() == QStringLiteral("damaged"));
+}
+
+TEST_CASE("AC-22-1：升頻外掛擇一清單裡第三方的名稱後接「（第三方）」") {
+    PresetEnv env;
+    auto settings = env.settings();
+    FakePlaybackService playback;
+    FakeProcessorChain chain;
+    UpsampleController up(*settings, playback, chain,
+                          {officialPlugin(), researchPlugin(), thirdPartyPlugin()}, nullptr,
+                          nullptr, nullptr);
+    const QVariantList options = up.pluginOptions();
+    REQUIRE(options.size() == 3);
+    CHECK(options[0].toMap()[QStringLiteral("text")] == QStringLiteral("升頻（libsoxr）"));
+    // 研究用外掛和主程式同一次建置（內建），不算第三方
+    CHECK(options[1].toMap()[QStringLiteral("text")] == QStringLiteral("研究用升頻"));
+    CHECK(options[2].toMap()[QStringLiteral("text")] == QStringLiteral("第三方升頻（第三方）"));
 }
 
 TEST_CASE("AC-29-3：升頻關著時不讀外掛的狀態") {

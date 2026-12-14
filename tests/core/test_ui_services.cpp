@@ -1,6 +1,8 @@
-// 核心的介面服務：UiRegistry、Navigator、Dialogs、Notifier、TrackDragPayload。
+// 核心的介面服務：UiRegistry、Navigator、Dialogs、Notifier、TrackDragPayload、WindowMode。
+#include "modules/module_manager.h"
 #include "ui/dialogs_impl.h"
 #include "ui/ui_registry_impl.h"
+#include "ui/window_mode_impl.h"
 
 #include <auralis/track_drag_payload.h>
 
@@ -274,4 +276,114 @@ TEST_CASE("介面：TrackDragPayload 的 JSON 往返，不是這個格式時回�
     CHECK_FALSE(TrackDragPayload::fromJson(R"({"tracks":[{"subsong":1}]})").has_value());
     CHECK(QLatin1String(TrackDragPayload::kMimeType) ==
           QLatin1String("application/x-auralis-tracks"));
+}
+
+namespace {
+
+const QUrl kMini(QStringLiteral("qrc:/test/MiniPlayer.qml"));
+
+QString noticeText(const NotifierImpl& notifier) {
+    return notifier.current().value(QStringLiteral("text")).toString();
+}
+
+} // namespace
+
+TEST_CASE("AC-24-1：視窗模式沒有登記時不能切換，登記後主視窗與替代視窗來回切") {
+    UiRegistryImpl registry;
+    NavigatorImpl navigator(registry);
+    NotifierImpl notifier;
+    auralis::core::WindowModeImpl mode(navigator, notifier);
+    QSignalSpy available(&mode, &auralis::WindowMode::availableChanged);
+    QSignalSpy changed(&mode, &auralis::WindowMode::modeChanged);
+
+    CHECK_FALSE(mode.hasAlternateWindow());
+    CHECK_FALSE(mode.showAlternate());
+    CHECK_FALSE(mode.isAlternate());
+
+    mode.setAlternateWindowFor(QStringLiteral("LYR"), kMini);
+    CHECK(available.count() == 1);
+    CHECK(mode.hasAlternateWindow());
+    CHECK(mode.source() == kMini);
+    CHECK_FALSE(mode.showMain()); // 已經在主視窗
+    CHECK(mode.showAlternate());
+    CHECK(mode.isAlternate());
+    CHECK_FALSE(mode.showAlternate()); // 已經在替代視窗
+    CHECK(mode.showMain());
+    CHECK_FALSE(mode.isAlternate());
+    CHECK(changed.count() == 2);
+    CHECK(notifier.current().isEmpty()); // 正常切換不通知
+
+    // 全螢幕頁開著時不作用（Ctrl+M、按鈕都不切）
+    registry.addFullscreenPage({QStringLiteral("fullscreen"), {}, kMini, 0});
+    REQUIRE(navigator.enterFullscreen());
+    CHECK_FALSE(mode.showAlternate());
+    CHECK_FALSE(mode.isAlternate());
+}
+
+TEST_CASE("AC-24-1：替代視窗建立失敗或登記的模組停用時，切回主視窗並通知") {
+    UiRegistryImpl registry;
+    NavigatorImpl navigator(registry);
+    NotifierImpl notifier;
+    auralis::core::WindowModeImpl mode(navigator, notifier);
+    mode.setAlternateWindowFor(QStringLiteral("LYR"), kMini);
+
+    // 殼在 modeChanged 裡建立視窗，失敗時回報：showAlternate 回傳 false、回到主視窗
+    QObject::connect(&mode, &auralis::WindowMode::modeChanged, &mode, [&mode] {
+        if (mode.isAlternate()) {
+            mode.reportFailure(QStringLiteral("載入失敗"));
+        }
+    });
+    CHECK_FALSE(mode.showAlternate());
+    CHECK_FALSE(mode.isAlternate());
+    CHECK(noticeText(notifier) == QStringLiteral("迷你播放器暫時無法使用。"));
+    QObject::disconnect(&mode, &auralis::WindowMode::modeChanged, &mode, nullptr);
+
+    // 別的模組停用不影響；登記的模組停用：取消登記、切回主視窗、通知
+    notifier.dismiss(notifier.current().value(QStringLiteral("id")).toInt());
+    REQUIRE(mode.showAlternate());
+    mode.releaseOwner(QStringLiteral("PL"));
+    CHECK(mode.isAlternate());
+    CHECK(notifier.current().isEmpty());
+    mode.releaseOwner(QStringLiteral("LYR"));
+    CHECK_FALSE(mode.isAlternate());
+    CHECK_FALSE(mode.hasAlternateWindow());
+    CHECK(noticeText(notifier) == QStringLiteral("迷你播放器暫時無法使用。"));
+
+    // 在主視窗時停用：只取消登記，不通知
+    notifier.dismiss(notifier.current().value(QStringLiteral("id")).toInt());
+    mode.setAlternateWindowFor(QStringLiteral("LYR"), kMini);
+    mode.releaseOwner(QStringLiteral("LYR"));
+    CHECK_FALSE(mode.hasAlternateWindow());
+    CHECK(notifier.current().isEmpty());
+}
+
+namespace {
+
+/// 登記替代視窗、切過去的模組（ModuleHost::windowMode() 的模組入口）。
+class MiniModule final : public auralis::IModule {
+public:
+    auralis::ModuleInfo info() const override { return {QStringLiteral("MINI"), {}, {}}; }
+    void start(auralis::ModuleHost& host) override {
+        host.windowMode().setAlternateWindow(kMini);
+        host.windowMode().showAlternate();
+    }
+    void stop() noexcept override {}
+};
+
+} // namespace
+
+TEST_CASE("AC-24-1：模組經 ModuleHost 登記，stop() 後核心收回並還原主視窗") {
+    auralis::core::CoreServices services;
+    auralis::core::ModuleManager manager(
+        services, QString::fromUtf8(AURALIS_TEST_TMP) + QStringLiteral("/t-162-settings.ini"),
+        {{QStringLiteral("MINI"), []() -> std::unique_ptr<auralis::IModule> {
+              return std::make_unique<MiniModule>();
+          }}});
+    manager.startAll();
+    CHECK(services.windowMode.hasAlternateWindow());
+    CHECK(services.windowMode.isAlternate());
+    manager.stopAll();
+    CHECK_FALSE(services.windowMode.isAlternate());
+    CHECK_FALSE(services.windowMode.hasAlternateWindow());
+    CHECK(noticeText(services.notifier) == QStringLiteral("迷你播放器暫時無法使用。"));
 }

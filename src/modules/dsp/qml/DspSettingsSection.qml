@@ -6,6 +6,8 @@ import "EqFormat.js" as EqFormat
 // 依處理順序分兩段，各有 label 小標，中間一條髮絲線：
 // - 等化器（T-133）：開關、預設組、「平坦」的說明、前級增益、可能削波與「套用建議值」、10 段頻段表；
 //   importSlot 放「匯入預設組…」（EqImportBlock，T-135）。
+// - 外掛處理器（T-180）：PluginProcessorBlock（髮絲線、「外掛處理器」小標、每個外掛一列，
+//   單例 PluginProcessors）；沒有外掛處理器時不顯示。
 // - 升頻（T-134）：upsampleSlot 放 UpsampleBlock（髮絲線、「升頻」小標與各項，單例 Upsample）。
 // 值都在單例 Equalizer（輸出面板的區塊讀同一份），每個值改了就寫進資料庫，沒有「儲存」鈕。
 // 分區比視窗高時頁面垂直捲動：鍵盤焦點移到分區裡的元件時，把它捲進設定頁的可見範圍。
@@ -194,6 +196,11 @@ SettingsSection {
         EqImportBlock {
             width: section.width
         }
+    }
+
+    // T-180「外掛處理器」：等化器之後、升頻之前；沒有外掛處理器時整段不顯示
+    PluginProcessorBlock {
+        width: section.width
     }
 
     Column {

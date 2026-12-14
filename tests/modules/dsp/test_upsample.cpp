@@ -39,7 +39,7 @@ struct UpsampleSession {
     UpsampleSession(const PresetEnv& env, QList<UpsamplePlugin> plugins)
         : settings(env.settings()) {
         up = std::make_unique<UpsampleController>(*settings, playback, chain, std::move(plugins),
-                                                  &notifier, &navigator);
+                                                  nullptr, &notifier, &navigator);
     }
 
     std::shared_ptr<PluginRateConverter> converter() const {
@@ -310,6 +310,28 @@ TEST_CASE("AC-20-3：狀態行依目前這首寫升頻、不升頻的原因；�
     emit s.playback.rateConversionChanged(conversion(State::Off, 0, 0));
     CHECK(s.up->statusText().isEmpty());
     CHECK(s.up->panelStatusText().isEmpty());
+}
+
+TEST_CASE(
+    "AC-20-3：外掛不處理這個格式時寫外掛不處理；被上限或裝置擋住時照舊寫不高於來源（T-197）") {
+    using State = RateConversionStatus::State;
+    PresetEnv env;
+    UpsampleSession s(env, {officialPlugin()});
+    s.up->setEnabled(true);
+    // 裝置與上限（預設 384 kHz）允許 352.8 kHz，外掛卻不轉換
+    emit s.playback.rateConversionChanged(conversion(State::Unsupported, 44100, 44100, kAllRates));
+    CHECK(s.up->statusText() == QStringLiteral("目前這首不升頻：升頻外掛不處理這個格式"));
+    CHECK(s.up->panelStatusText() == QStringLiteral("不升頻：外掛不處理這個格式"));
+    // 上限擋住（外掛拿到的清單已濾過，沒有更高的）：還是「不高於來源」
+    emit s.playback.rateConversionChanged(
+        conversion(State::Unsupported, 384000, 384000, kAllRates));
+    CHECK(s.up->statusText() ==
+          QStringLiteral("目前這首不升頻：裝置與上限允許的最高取樣率（384 kHz）不高於來源"));
+    CHECK(s.up->panelStatusText() == s.up->statusText());
+    // 裝置能力不明（共享模式）：照舊
+    emit s.playback.rateConversionChanged(conversion(State::Unsupported, 44100, 44100));
+    CHECK(s.up->statusText() ==
+          QStringLiteral("目前這首不升頻：裝置與上限允許的最高取樣率（44.1 kHz）不高於來源"));
 }
 
 TEST_CASE("AC-28-5：PCM 轉 DSD 時狀態行寫「→ DSD128（調變）」，面板不寫「目前這首」與「調變」") {

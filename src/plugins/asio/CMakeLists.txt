@@ -20,6 +20,7 @@ add_library(auralis_asio_impl STATIC
     asio_dsd.cpp
     asio_dsd.h
     asio_render.cpp
+    asio_reopen.cpp
     asio_samples.cpp
     asio_samples.h
 )
@@ -29,7 +30,7 @@ target_include_directories(auralis_asio_impl PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
 target_link_libraries(auralis_asio_impl PUBLIC auralis::core_api auralis::asiosdk)
 # IASIO 介面的宣告需要完整的 COM 標頭（interface 巨集）
 set_source_files_properties(asio_backend.cpp asio_caps.cpp asio_drivers.cpp asio_dsd.cpp
-    asio_render.cpp PROPERTIES COMPILE_OPTIONS /UWIN32_LEAN_AND_MEAN)
+    asio_render.cpp asio_reopen.cpp PROPERTIES COMPILE_OPTIONS /UWIN32_LEAN_AND_MEAN)
 
 add_library(auralis_plugin_asio SHARED
     asio_plugin.cpp

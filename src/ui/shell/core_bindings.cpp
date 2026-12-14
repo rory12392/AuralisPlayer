@@ -41,6 +41,9 @@ core::DialogsImpl* dialogs() {
 core::NotifierImpl* notifier() {
     return g_services ? &g_services->notifier : nullptr;
 }
+core::WindowModeImpl* windowMode() {
+    return g_services ? &g_services->windowMode : nullptr;
+}
 JobsController* jobs() {
     return g_services
                ? g_services->jobs.findChild<JobsController*>(QString(), Qt::FindDirectChildrenOnly)
@@ -59,6 +62,9 @@ core::DialogsImpl* DialogsForeign::create(QQmlEngine*, QJSEngine*) {
 }
 core::NotifierImpl* NotifierForeign::create(QQmlEngine*, QJSEngine*) {
     return owned(detail::notifier());
+}
+core::WindowModeImpl* WindowModeForeign::create(QQmlEngine*, QJSEngine*) {
+    return owned(detail::windowMode());
 }
 core::UiScaleController* UiScaleForeign::create(QQmlEngine*, QJSEngine*) {
     return owned(core::UiScaleController::instance());

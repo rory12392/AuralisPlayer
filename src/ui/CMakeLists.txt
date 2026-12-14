@@ -64,6 +64,7 @@ set(ui_qml_files
     shell/SettingsPage.qml
     shell/SettingsPlugins.qml
     shell/SettingsSection.qml
+    shell/ThirdPartyPluginDialog.qml
     shell/WelcomePage.qml
     shell/WindowStateKeeper.qml
 )
@@ -99,6 +100,7 @@ qt_add_qml_module(auralis_ui
         shell/player_controller.h
         shell/plugins_controller.cpp
         shell/plugins_controller.h
+        shell/plugins_controller_third_party.cpp
         shell/queue_model.cpp
         shell/queue_model.h
         shell/shell_state.cpp

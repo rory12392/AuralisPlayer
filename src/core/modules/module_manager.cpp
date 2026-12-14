@@ -6,6 +6,9 @@
 #include <QLoggingCategory>
 #include <QSettings>
 
+#include <auralis/output_monitor.h>
+
+#include <atomic>
 #include <exception>
 
 Q_LOGGING_CATEGORY(lcModules, "auralis.modules")
@@ -14,12 +17,70 @@ namespace auralis::core {
 
 namespace {
 
+/// 視窗模式的模組入口：轉給核心的那一份，並記下是哪個模組登記的（它 stop() 後由核心收回）。
+class ModuleWindowMode final : public WindowMode {
+public:
+    ModuleWindowMode(WindowModeImpl& impl, QString code) : m_impl(impl), m_code(std::move(code)) {
+        connect(&impl, &WindowMode::availableChanged, this, &WindowMode::availableChanged);
+        connect(&impl, &WindowMode::modeChanged, this, &WindowMode::modeChanged);
+    }
+
+    void setAlternateWindow(const QUrl& source) override {
+        m_impl.setAlternateWindowFor(m_code, source);
+    }
+    bool hasAlternateWindow() const override { return m_impl.hasAlternateWindow(); }
+    bool isAlternate() const override { return m_impl.isAlternate(); }
+    bool showAlternate() override { return m_impl.showAlternate(); }
+    bool showMain() override { return m_impl.showMain(); }
+
+private:
+    WindowModeImpl& m_impl;
+    QString m_code;
+};
+
+/// 輸出監看的模組入口：轉給核心的那一份，並記下這個模組登記了幾個讀者（它 stop() 後或 start()
+/// 失敗時由核心收回，漏取消不會讓「沒有讀者不複製」失效；多取消也扣不到別的模組）。
+class ModuleOutputMonitor final : public OutputMonitor {
+public:
+    explicit ModuleOutputMonitor(OutputMonitor& impl) : m_impl(impl) {}
+
+    void addReader() noexcept override {
+        m_readers.fetch_add(1, std::memory_order_relaxed);
+        m_impl.addReader();
+    }
+    void removeReader() noexcept override {
+        int readers = m_readers.load(std::memory_order_relaxed);
+        while (readers > 0 &&
+               !m_readers.compare_exchange_weak(readers, readers - 1, std::memory_order_relaxed)) {
+        }
+        if (readers > 0) {
+            m_impl.removeReader();
+        }
+    }
+    OutputMonitorBlock read(qint64 frames, std::vector<float>& samples) override {
+        return m_impl.read(frames, samples);
+    }
+
+    /// 收回這個模組還沒取消的讀者。
+    void releaseAll() noexcept {
+        for (int readers = m_readers.exchange(0, std::memory_order_relaxed); readers > 0;
+             --readers) {
+            m_impl.removeReader();
+        }
+    }
+
+private:
+    OutputMonitor& m_impl;
+    std::atomic<int> m_readers{0};
+};
+
 /// 每個模組一份入口；database()、settings() 只屬於這個模組。
 class ModuleHostImpl final : public ModuleHost {
 public:
     ModuleHostImpl(CoreServices& services, QString code, const QString& settingsPath)
         : m_services(services), m_code(std::move(code)), m_database(m_code, services.databasePath),
-          m_settings(settingsPath, m_code) {}
+          m_settings(settingsPath, m_code), m_windowMode(services.windowMode, m_code),
+          m_outputMonitor(services.playback.outputMonitor()) {}
 
     QString moduleCode() const override { return m_code; }
     JobRunner& jobs() override { return m_services.jobs; }
@@ -37,12 +98,19 @@ public:
     Notifier& notifier() override { return m_services.notifier; }
     PlatformWindow& platformWindow() override { return m_services.platformWindow; }
     PluginRegistry& plugins() override { return m_services.plugins; }
+    OutputMonitor& outputMonitor() override { return m_outputMonitor; }
+    WindowMode& windowMode() override { return m_windowMode; }
+
+    /// 模組 stop() 後或 start() 失敗時：收回它還沒取消的輸出監看讀者。
+    void releaseReaders() noexcept { m_outputMonitor.releaseAll(); }
 
 private:
     CoreServices& m_services;
     QString m_code;
     ModuleDatabaseImpl m_database;
     ModuleSettingsImpl m_settings;
+    ModuleWindowMode m_windowMode;
+    ModuleOutputMonitor m_outputMonitor;
 };
 
 QString describe(const std::exception_ptr& error) {
@@ -99,6 +167,12 @@ void ModuleManager::startAll() {
             m_started.push_back(std::move(entry));
             qCInfo(lcModules).noquote() << "模組已啟動：" << registration.code;
         } catch (...) {
+            // start() 中途失敗前登記的替代視窗不能留著（核心保證主視窗回得來）
+            m_services.windowMode.releaseOwner(registration.code);
+            // 登記到一半的輸出監看讀者也收回（否則之後每段都複製）
+            if (entry->host) {
+                entry->host->releaseReaders();
+            }
             status.state = ModuleStatus::State::Failed;
             status.error = describe(std::current_exception());
             qCCritical(lcModules).noquote()
@@ -106,11 +180,18 @@ void ModuleManager::startAll() {
         }
         m_statuses.push_back(std::move(status));
     }
+    if (m_services.modulesStarted) {
+        m_services.modulesStarted();
+    }
 }
 
 void ModuleManager::stopAll() noexcept {
     while (!m_started.empty()) {
         m_started.back()->module->stop();
+        // 停用的模組登記的替代視窗收回；正在替代視窗時切回主視窗並通知
+        m_services.windowMode.releaseOwner(m_started.back()->host->moduleCode());
+        // stop() 漏取消的輸出監看讀者收回
+        m_started.back()->host->releaseReaders();
         m_started.pop_back();
     }
 }

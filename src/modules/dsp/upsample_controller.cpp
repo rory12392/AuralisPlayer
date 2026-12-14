@@ -50,7 +50,7 @@ QList<UpsamplePlugin> upsamplePlugins(const PluginRegistry& registry) {
         // 能力表的大小核心載入時已檢查；只提供固定框數處理的 dsp 外掛不算升頻外掛
         const auto* dsp = static_cast<const AuralisDspPluginApi*>(plugin.api);
         if (dsp != nullptr && dsp->rateConverter != nullptr) {
-            list.append({plugin.id, plugin.name, dsp->rateConverter});
+            list.append({plugin.id, plugin.name, dsp->rateConverter, plugin.thirdParty});
         }
     }
     return list;
@@ -85,9 +85,10 @@ quint32 notHigherTarget(quint32 sourceRate, const QList<quint32>& deviceRates, q
 
 UpsampleController::UpsampleController(ModuleSettings& settings, PlaybackService& playback,
                                        ProcessorChain& processors, QList<UpsamplePlugin> plugins,
-                                       Notifier* notifier, Navigator* navigator, QObject* parent)
-    : QObject(parent), m_settings(settings), m_processors(processors), m_notifier(notifier),
-      m_navigator(navigator) {
+                                       const PluginRegistry* registry, Notifier* notifier,
+                                       Navigator* navigator, QObject* parent)
+    : QObject(parent), m_settings(settings), m_processors(processors), m_registry(registry),
+      m_notifier(notifier), m_navigator(navigator) {
     m_status = playback.rateConversion();
     connect(&playback, &PlaybackService::rateConversionChanged, this,
             &UpsampleController::onRateConversion);
@@ -164,10 +165,37 @@ void UpsampleController::setEnabled(bool on) {
     emit changed();
 }
 
+QString UpsampleController::reasonKind() const {
+    if (available()) {
+        return {};
+    }
+    // 外掛狀態在這次執行期間不變（匯入、停用都是重新啟動後生效），所以讀的時候查就好
+    switch (m_registry != nullptr ? m_registry->status(m_pluginId) : PluginState::NotInstalled) {
+    case PluginState::UserDisabled:
+        return QStringLiteral("disabled");
+    case PluginState::VersionMismatch:
+        return QStringLiteral("version");
+    case PluginState::InitFailed:
+        return QStringLiteral("initFailed");
+    case PluginState::SuspectedCrash:
+        return QStringLiteral("suspectedCrash");
+    case PluginState::FileChanged:
+        return QStringLiteral("fileChanged");
+    case PluginState::Enabled: // 已啟用卻沒有升頻表：主程式包裡的應該要有
+    case PluginState::Broken:
+    case PluginState::Unsupported:
+    case PluginState::NotInstalled:
+        break;
+    }
+    return QStringLiteral("damaged");
+}
+
 QVariantList UpsampleController::pluginOptions() const {
     QVariantList options;
     for (const UpsamplePlugin& plugin : m_plugins) {
-        options.append(QVariantMap{{QStringLiteral("text"), plugin.name}});
+        options.append(
+            QVariantMap{{QStringLiteral("text"),
+                         plugin.thirdParty ? tr("%1（第三方）").arg(plugin.name) : plugin.name}});
     }
     return options;
 }
@@ -237,6 +265,15 @@ QString UpsampleController::status(bool prefix) const {
                                    .arg(formatKHz(m_status.outputRate));
         return prefix ? tr("目前這首 %1").arg(change) : change;
     }
+    case RateConversionStatus::State::Unsupported:
+        // 核心不知道使用者的上限：裝置與上限允許的最高同族取樣率不高於來源時，外掛不轉換是因為
+        // 沒有更高的，照 NotHigher 寫（T-197）
+        if (notHigherTarget(m_status.sourceRate, m_status.deviceRates, m_maxRate) >
+            m_status.sourceRate) {
+            return prefix ? tr("目前這首不升頻：升頻外掛不處理這個格式")
+                          : tr("不升頻：外掛不處理這個格式");
+        }
+        [[fallthrough]];
     case RateConversionStatus::State::NotHigher:
         return tr("目前這首不升頻：裝置與上限允許的最高取樣率（%1 kHz）不高於來源")
             .arg(formatKHz(notHigherTarget(m_status.sourceRate, m_status.deviceRates, m_maxRate)));
@@ -264,7 +301,8 @@ QString UpsampleController::panelStatusText() const {
 }
 
 void UpsampleController::onRateConversion(const RateConversionStatus& status) {
-    // 建立轉換器後、換曲與停止時都會來這裡：外掛在 create 時就退回 CPU 的話這時讀到
+    // 升頻狀態改變時才會來這裡（建立轉換器後、停止時；換曲而狀態相同時不發，由 onPosition
+    // 一秒內補讀）：外掛在 create 時就退回 CPU 的話這時讀到。UI 執行緒，不碰解碼執行緒
     readPluginStatus();
     if (status == m_status) {
         return;

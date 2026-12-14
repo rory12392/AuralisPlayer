@@ -102,6 +102,17 @@ public:
     void waitForStart();
     /// 核心內部：給測試讀欠載次數。
     const PlaybackEngine& engine() const { return m_engine; }
+    /// 輸出監看（ModuleHost::outputMonitor() 的實體，引擎擁有）。
+    OutputMonitor& outputMonitor() { return m_engine.monitor(); }
+
+signals:
+    /// 核心內部（播放紀錄，AC-30-1）：開始送出一首的聲音，在同一次的 trackChanged 之前發。
+    /// continuing 為 true 是接著同一次播放從目前位置重開（暫停後繼續、要重開的跳轉、換輸出、
+    /// 處理器或轉換器要求重開、裝置錯誤後繼續）；false 是新的一次（從位置 0 開始、自動接續、
+    /// 重複單曲重播）。
+    void playStarted(bool continuing);
+    /// 核心內部（播放紀錄）：播放中不重開裝置的跳轉，在新位置的 positionChanged 之前發。
+    void seeked();
 
 private:
     /// 交給引擎的每一首的資訊（token 每次交出都不同，重複單曲重播也是新的）。
@@ -201,7 +212,10 @@ private:
     qint64 m_outputRate = 0;
     QString m_outputError;
     OutputStatus m_output;
-    /// m_output.reasons 最後一項是不是音量的原因（暫停中改音量時換掉它）。
+    /// m_output.reasons 裡音量那一項的位置，沒有音量那一項時是它該插入的位置（輸出端的原因之前，
+    /// T-194）；不能調音量或沒在播時 -1。暫停中改音量時照這個位置換掉或插入。
+    qsizetype m_outputVolumeAt = -1;
+    /// m_output.reasons 在 m_outputVolumeAt 那一項是不是音量的原因。
     bool m_outputHasVolume = false;
     /// 目前的曲目能不能調音量（DSD 直通時不能）；停止時回到 true。
     bool m_volumeAvailable = true;

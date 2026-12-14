@@ -197,11 +197,16 @@ private:
 
 class PluginFactory final : public IOutputBackendFactory {
 public:
-    explicit PluginFactory(std::shared_ptr<FactoryHandle> handle)
-        : m_handle(std::move(handle)), m_api(m_handle->api->factoryApi) {}
+    PluginFactory(std::shared_ptr<FactoryHandle> handle, PluginOrigin origin)
+        : m_handle(std::move(handle)), m_api(m_handle->api->factoryApi),
+          m_origin(std::move(origin)) {}
 
-    QString name() const override { return fromUtf8(m_api->name(m_handle->factory)); }
+    QString name() const override {
+        // 第三方用模組定好的名稱（plugin.json 的名稱，同名時加 id，T-179）
+        return m_origin.thirdParty ? m_origin.name : fromUtf8(m_api->name(m_handle->factory));
+    }
     QString note() const override { return fromUtf8(m_api->note(m_handle->factory)); }
+    bool thirdParty() const override { return m_origin.thirdParty; }
 
     QList<OutputDevice> devices() override {
         QList<OutputDevice> list;
@@ -236,9 +241,31 @@ public:
 private:
     std::shared_ptr<FactoryHandle> m_handle;
     const AuralisOutputFactoryApi* m_api;
+    PluginOrigin m_origin;
 };
 
+/// 必要的函式表欄位都不是 NULL（T-179）：核心載入時只檢查了 structSize，第三方外掛可能留空，
+/// 呼叫到 NULL 會讓整個程式當掉。deviceCaps 是後來加的選用欄位，不在這裡檢查。
+bool hasRequiredFunctions(const AuralisOutputPluginApi& api) {
+    const AuralisOutputFactoryApi* f = api.factoryApi;
+    const AuralisOutputBackendApi* b = api.backendApi;
+    return api.createFactory != nullptr && f != nullptr && b != nullptr && f->destroy != nullptr &&
+           f->name != nullptr && f->note != nullptr && f->devices != nullptr &&
+           f->create != nullptr && f->lastError != nullptr && b->destroy != nullptr &&
+           b->name != nullptr && b->open != nullptr && b->start != nullptr && b->stop != nullptr &&
+           b->close != nullptr && b->playbackError != nullptr && b->signalChange != nullptr &&
+           b->lastError != nullptr;
+}
+
 } // namespace
+
+QString thirdPartyPathName(const QString& name, const QString& id, const QStringList& taken) {
+    const QString own = name.trimmed().isEmpty() ? id : name.trimmed();
+    if (!taken.contains(own, Qt::CaseInsensitive)) {
+        return own;
+    }
+    return QStringLiteral("%1（%2）").arg(own, id);
+}
 
 bool pluginNativeDsd(const AuralisOutputPluginApi& api) {
     return (api.flags & AURALIS_OUTPUT_NATIVE_DSD) != 0;
@@ -246,7 +273,11 @@ bool pluginNativeDsd(const AuralisOutputPluginApi& api) {
 
 Result<std::shared_ptr<IOutputBackendFactory>>
 createPluginFactory(const AuralisOutputPluginApi& api, quintptr window,
-                    std::function<void(const QString&)> notice) {
+                    std::function<void(const QString&)> notice, PluginOrigin origin) {
+    if (!hasRequiredFunctions(api)) {
+        qCWarning(lcOutPlugin) << "輸出外掛的函式表缺少必要的函式，不註冊這個輸出路徑";
+        return Error{QStringLiteral("輸出外掛的函式表不完整"), 0, QStringLiteral("createFactory")};
+    }
     auto handle = std::make_shared<FactoryHandle>();
     handle->api = &api;
     handle->notice = std::move(notice);
@@ -257,12 +288,17 @@ createPluginFactory(const AuralisOutputPluginApi& api, quintptr window,
     params.notice = noticeFromPlugin;
     const AuralisResult result = api.createFactory(&params, &handle->factory);
     if (result != AURALIS_OK || handle->factory == nullptr) {
+        // 回錯卻交出了工廠（違反契約）：先釋放再丟掉，和 DSP 的 PluginRateConverter::prepare 一樣
+        if (handle->factory != nullptr) {
+            api.factoryApi->destroy(handle->factory);
+        }
         handle->factory = nullptr;
         qCWarning(lcOutPlugin) << "輸出外掛建立工廠失敗，不註冊這個輸出路徑；錯誤碼" << result;
         return Error{QStringLiteral("輸出外掛建立失敗（錯誤碼 %1）").arg(result), 0,
                      QStringLiteral("createFactory")};
     }
-    return std::shared_ptr<IOutputBackendFactory>(std::make_shared<PluginFactory>(handle));
+    return std::shared_ptr<IOutputBackendFactory>(
+        std::make_shared<PluginFactory>(handle, std::move(origin)));
 }
 
 } // namespace auralis::mod::out

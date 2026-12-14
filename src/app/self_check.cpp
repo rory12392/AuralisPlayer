@@ -2,6 +2,8 @@
 
 #include "audio/wasapi_backend.h"
 
+#include <auralis/rate_converter.h>
+
 #include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -45,6 +47,36 @@ QQuickItem* findItem(QQuickItem* root, const QString& name) {
 
 double rounded(double value) {
     return std::round(value * 10.0) / 10.0;
+}
+
+/// ASIO 的能力要開了才知道（不開時是空的）：開一次 PCM（只建立緩衝、不開始播放）問原生 DSD 的
+/// 位元率，問完關閉；後端問完會切回 PCM，關閉時也會（T-195，M-09 審查 D5）。
+void probeNativeDsdRates(IOutputBackendFactory& factory, const QString& deviceId,
+                         QJsonObject& item) {
+    auto created = factory.create(deviceId);
+    if (!created) {
+        item.insert(QStringLiteral("error"), created.error().message);
+        return;
+    }
+    std::unique_ptr<IOutputBackend> backend = std::move(created).value();
+    AudioFormat format;
+    format.rate = 44100;
+    format.bits = 16;
+    format.container = 16;
+    format.channels = 2;
+    const auto opened = backend->open(format);
+    if (!opened) {
+        item.insert(QStringLiteral("error"), opened.error().message);
+        return;
+    }
+    QStringList rates;
+    if (auto* caps = dynamic_cast<DeviceCapsSource*>(backend.get())) {
+        for (const quint32 rate : caps->deviceCaps(format.channels).dsdRates) {
+            rates << QStringLiteral("DSD%1 %2 Hz").arg(rate / 44100).arg(rate);
+        }
+    }
+    backend->close();
+    item.insert(QStringLiteral("nativeDsdRates"), QJsonArray::fromStringList(rates));
 }
 
 struct AlbumWallBench {
@@ -249,7 +281,8 @@ QByteArray toJson(const SelfCheckReport& report) {
                          {QStringLiteral("version"), plugin.version},
                          {QStringLiteral("state"), core::toString(plugin.state)},
                          {QStringLiteral("pending"), core::toString(plugin.pending)},
-                         {QStringLiteral("builtin"), plugin.builtin}};
+                         {QStringLiteral("builtin"), plugin.builtin},
+                         {QStringLiteral("thirdParty"), plugin.thirdParty}};
         if (!plugin.reason.isEmpty()) {
             item.insert(QStringLiteral("reason"), plugin.reason);
         }
@@ -293,6 +326,8 @@ QJsonArray probeOutputs(const core::OutputRegistryImpl& registry) {
                 } else {
                     item.insert(QStringLiteral("error"), formats.error().message);
                 }
+            } else if (factory->name() == QStringLiteral("ASIO")) {
+                probeNativeDsdRates(*factory, device.id, item);
             }
             devices.append(item);
         }

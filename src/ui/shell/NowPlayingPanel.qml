@@ -140,9 +140,10 @@ Item {
                 objectName: "nowPlayingArtistLink"
                 text: Player.artist
                 textColor: Theme.ink
-                linked: panel.inAlbum && panel.hasPage("library/artists")
+                linked: panel.inAlbum && panel.hasPage("library")
                 Accessible.name: linked ? qsTr("前往藝人 %1").arg(text) : text
-                onClicked: Navigator.open("library/artists", { artist: Player.artist })
+                // 音樂庫頁的藝人分頁（和 LIB 的「前往藝人」一致，T-202）
+                onClicked: Navigator.open("library", { tab: "artists", artist: Player.artist })
             }
             NowPlayingLink {
                 objectName: "nowPlayingAlbumLink"

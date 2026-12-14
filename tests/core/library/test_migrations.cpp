@@ -80,10 +80,10 @@ TEST_CASE("資料庫：空資料庫升到最新，建立資料模型的全部資
     auto db = openDb(path);
     CHECK(scalar(*db, QStringLiteral("PRAGMA user_version")).toInt() == latest);
     CHECK(scalar(*db, QStringLiteral("PRAGMA journal_mode")).toString() == QStringLiteral("wal"));
-    const QStringList tables = {"library_roots", "folders",   "files",          "tracks",
-                                "tracks_fts",    "albums",    "covers",         "scan_reports",
-                                "rg_computed",   "playlists", "playlist_items", "path_remaps",
-                                "lyrics_cache",  "eq_presets"};
+    const QStringList tables = {"library_roots", "folders",    "files",          "tracks",
+                                "tracks_fts",    "albums",     "covers",         "scan_reports",
+                                "rg_computed",   "playlists",  "playlist_items", "path_remaps",
+                                "lyrics_cache",  "eq_presets", "play_events"};
     for (const QString& table : tables) {
         INFO(table.toStdString());
         CHECK(scalar(*db, QStringLiteral("SELECT count(*) FROM sqlite_schema WHERE name = ?"),

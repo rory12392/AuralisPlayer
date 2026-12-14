@@ -1,6 +1,7 @@
 // 外掛管理測試的共用工具：測試資料夾、假外掛的安裝與官方雜湊（T-103）。
 #pragma once
 
+#include "platform/remove_tree.h"
 #include "plugins/plugin_manager.h"
 
 #include <auralis/plugin_entry.h>
@@ -42,7 +43,8 @@ struct PluginFixture {
 
     explicit PluginFixture(const QString& name) {
         dataDir = QStringLiteral(AURALIS_TEST_TMP "/plugins/%1").arg(name);
-        QDir(dataDir).removeRecursively();
+        // 不跟進連結：上一輪測試留在外掛資料夾裡的連結不能把另一邊刪掉（T-188）
+        core::removeTreeNoFollow(QStringLiteral(AURALIS_TEST_TMP "/plugins"), dataDir);
         QDir().mkpath(dataDir);
         settingsPath = dataDir + QStringLiteral("/settings.ini");
         pluginsDir = dataDir + QStringLiteral("/plugins");
@@ -100,6 +102,15 @@ struct PluginFixture {
                                          QJsonDocument(json).toJson(), mode, dll);
         official.push_back({id, sha256Hex(fakePluginDll(mode))});
         return path;
+    }
+
+    /// 模擬使用者確認過已安裝的第三方外掛：把 plugins\<id>\ 現在的檔案清單寫進
+    /// trust.json（T-176）。
+    bool trust(const QString& id) const {
+        const auto hashes = core::hashPluginFolder(pluginsDir + QLatin1Char('/') + id);
+        return hashes && core::updatePluginTrust(pluginsDir + QStringLiteral("/trust.json"), id,
+                                                 &hashes.value())
+                             .hasValue();
     }
 
     core::PluginManager manager() const {

@@ -1,0 +1,11 @@
+{
+  "id": "ExampleGain",
+  "name": "範例：音量減半",
+  "type": "dsp",
+  "version": "1.0.0",
+  "appVersion": { "min": "1.4.0", "max": "1.4.0" },
+  "abi": 2,
+  "dll": "ExampleGain.dll",
+  "license": "GPL-3.0-only",
+  "url": "https://github.com/rory12392/AuralisPlayer"
+}

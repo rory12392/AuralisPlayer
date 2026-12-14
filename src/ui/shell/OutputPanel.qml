@@ -173,31 +173,59 @@ Popover {
                     color: Theme.line
                 }
 
-                // 訊號路徑：來源 → 處理 → 送到 DAC
+                // 訊號路徑：來源 → 處理 → 送到 DAC。整列同面板內容寬（T-194，P-115）：「來源」「送到 DAC」
+                // 照內容寬、不換行不截斷；「處理」用剩下的寬度，說明長時換行、面板跟著長高
                 Row {
+                    id: signalPath
                     objectName: "signalPath"
                     visible: Output.active
+                    width: parent.width
                     spacing: Theme.space4
 
                     Readout {
+                        id: sourceReadout
                         label: qsTr("來源")
                         value: Output.sourceText
                     }
                     Icon {
+                        id: firstArrow
                         anchors.verticalCenter: parent.verticalCenter
                         name: "chevron-right"
                         tone: "muted"
                     }
-                    Readout {
-                        label: qsTr("處理")
-                        value: Output.processingText
+                    // 「處理」：和 Readout 同樣的標籤與等寬數值，但數值有寬度限制、可以換行
+                    Column {
+                        objectName: "signalPathProcessing"
+                        width: Math.max(0, signalPath.width - sourceReadout.width - dacReadout.width
+                                           - firstArrow.width - secondArrow.width
+                                           - 4 * signalPath.spacing)
+                        spacing: Theme.space1
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: qsTr("處理") + " " + Output.processingText
+
+                        Text {
+                            text: qsTr("處理")
+                            font: Theme.label
+                            color: Theme.inkMuted
+                        }
+                        Text {
+                            objectName: "signalPathProcessingText"
+                            width: parent.width
+                            text: Output.processingText
+                            font: Theme.monoReadout
+                            color: Theme.ink
+                            wrapMode: Text.Wrap
+                        }
                     }
                     Icon {
+                        id: secondArrow
                         anchors.verticalCenter: parent.verticalCenter
                         name: "chevron-right"
                         tone: "muted"
                     }
                     Readout {
+                        id: dacReadout
+                        objectName: "signalPathDac"
                         label: qsTr("送到 DAC")
                         value: Output.formatText
                     }

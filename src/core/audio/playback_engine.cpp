@@ -121,8 +121,13 @@ std::optional<Error> PlaybackEngine::decodeError() const {
 PlaybackEngine::Status PlaybackEngine::status() const {
     const std::lock_guard lock(m_stateMutex);
     Status status = m_status;
-    status.reasons = status.pathReasons;
-    status.bitPerfect = status.reasons.isEmpty();
+    // 說明照實際處理順序（T-194）：DSD 轉 PCM（處理器之前）→ 處理器 → 取樣率轉換 → 音量 →
+    // 輸出端（浮點轉整數、共享模式）
+    status.reasons.clear();
+    if (!status.dsdReason.isEmpty()) {
+        status.reasons.append(status.dsdReason);
+    }
+    status.bitPerfect = status.reasons.isEmpty() && status.pathReasons.isEmpty();
     for (const auto& processor : m_processors) {
         if (processor->isActive()) {
             status.bitPerfect = false;
@@ -137,6 +142,9 @@ PlaybackEngine::Status PlaybackEngine::status() const {
         status.reasons.append(status.rateReason);
     }
     // 音量照使用者的設定回報（改回 100% 時增益還要約 30 毫秒才回到 1.0，那一小段不另外顯示）
+    if (status.volumeAvailable) {
+        status.volumeAt = status.reasons.size();
+    }
     if (status.volumeAvailable && m_volume.percent() != 100) {
         status.bitPerfect = false;
         status.volumeReason = m_volume.reason();
@@ -146,6 +154,7 @@ PlaybackEngine::Status PlaybackEngine::status() const {
         status.bitPerfect = false;
         status.reasons.append(status.rateReason);
     }
+    status.reasons.append(status.pathReasons);
     return status;
 }
 
@@ -301,6 +310,8 @@ bool PlaybackEngine::produceChunk() {
 }
 
 void PlaybackEngine::writeToRing(const std::byte* data, qint64 frames) {
+    // 輸出監看先複製（沒有讀者、DSD 位元流時不複製）：環形緩衝一寫入就可能被送出
+    m_monitor.write(data, frames, m_writtenFrames);
     m_ring->write(data, static_cast<std::size_t>(frames * m_outputFrameBytes));
     m_writtenFrames += frames;
 }

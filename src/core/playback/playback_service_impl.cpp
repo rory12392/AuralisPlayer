@@ -158,6 +158,7 @@ void PlaybackServiceImpl::finishStart(const StartResult& result) {
     m_outputError.clear();
     m_queue.setCurrent(entry.id);
     setState(State::Playing);
+    emit playStarted(result.offsetMs > 0);
     emit trackChanged();
     emit queueChanged();
     setPosition(result.offsetMs);
@@ -213,6 +214,7 @@ void PlaybackServiceImpl::onTokenChanged(quint64 token) {
         const std::lock_guard lock(m_tokenMutex);
         std::erase_if(m_tokens, [token](const auto& item) { return item.first < token; });
     }
+    emit playStarted(false);
     emit trackChanged();
     emit queueChanged();
 }
@@ -281,6 +283,7 @@ void PlaybackServiceImpl::setPosition(qint64 positionMs) {
 void PlaybackServiceImpl::updateOutputStatus() {
     OutputStatus status;
     bool hasVolume = false;
+    qsizetype volumeAt = -1;
     bool volumeAvailable = true;
     RateConversionStatus rate;
     if (!m_starting && m_engine.isPlaying()) {
@@ -292,20 +295,24 @@ void PlaybackServiceImpl::updateOutputStatus() {
         status.bitPerfect = engine.bitPerfect;
         status.reasons = engine.reasons;
         hasVolume = !engine.volumeReason.isEmpty();
+        volumeAt = engine.volumeAt;
         volumeAvailable = engine.volumeAvailable;
     } else if (m_state == State::Paused) {
         status = m_output; // 暫停時裝置關著，顯示暫停前的狀態；只有音量那一項跟著現在的設定
         volumeAvailable = m_volumeAvailable;
         rate = m_rateStatus;
+        // 音量那一項不一定在最後（輸出端的原因排在它後面，T-194）：照記下的位置換掉或插入
+        volumeAt = m_outputVolumeAt;
         if (m_outputHasVolume) {
-            status.reasons.removeLast();
+            status.reasons.removeAt(volumeAt);
         }
-        hasVolume = volumeAvailable && m_engine.volume() != 100;
+        hasVolume = volumeAt >= 0 && volumeAvailable && m_engine.volume() != 100;
         if (hasVolume) {
-            status.reasons.append(volumeReasonText(m_engine.volume()));
+            status.reasons.insert(volumeAt, volumeReasonText(m_engine.volume()));
         }
         status.bitPerfect = status.reasons.isEmpty();
     }
+    m_outputVolumeAt = volumeAt;
     m_outputHasVolume = hasVolume;
     status.error = m_outputError;
     if (!(status == m_output)) {

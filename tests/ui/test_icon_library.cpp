@@ -35,6 +35,10 @@ TEST_CASE("圖示：每個 SVG 只用直線指令與正圓弧、不帶顏色、�
     REQUIRE(files.size() >= 22);
     // M-07（T-121）：全螢幕的深淺色切換鈕（DESIGN §6.2）
     CHECK(files.contains(QStringLiteral("contrast.svg")));
+    // v1.4（T-162）：視覺化、迷你播放器、置頂、回到主視窗（DESIGN §6.2）
+    for (const char* name : {"visualizer.svg", "mini-player.svg", "pin.svg", "main-window.svg"}) {
+        CHECK(files.contains(QLatin1String(name)));
+    }
     // 只允許 M、L、H、V、Z（直線）與 A（弧，半徑要相等）；不允許曲線 C、Q、S、T
     const QRegularExpression forbidden(QStringLiteral("[CcQqSsTt]"));
     const QRegularExpression arc(QStringLiteral("A\\s*([\\d.]+)\\s+([\\d.]+)"));

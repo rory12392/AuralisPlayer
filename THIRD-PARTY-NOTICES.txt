@@ -220,6 +220,13 @@ License: GNU General Public License, version 3 only (GPL-3.0-only, LICENSE)
     Source code: https://sourceforge.net/projects/soxr/files/soxr-0.1.3-Source.tar.xz
       and https://github.com/microsoft/vcpkg/tree/f4c425bd7750eea5f9b59d7df2b818d3298a5e58/ports/soxr
 
+3.12 KISS FFT 131.2.0 (kissfft-float.dll)
+    Copyright (c) 2003-2010 Mark Borgerding. All rights reserved.
+    License: BSD 3-Clause "New" or "Revised" License (licenses/kissfft.txt,
+    with the full license text and disclaimer).
+    Source code: https://github.com/mborgerding/kissfft/archive/131.2.0.tar.gz
+      and https://github.com/microsoft/vcpkg/tree/f4c425bd7750eea5f9b59d7df2b818d3298a5e58/ports/kissfft
+
 
 4. GNU Lesser General Public License, version 3
 -----------------------------------------------

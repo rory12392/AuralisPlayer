@@ -43,6 +43,7 @@ void PlaybackEngine::stop() {
     logStreamClosed();
     m_backend->close();
     m_backend = nullptr;
+    m_monitor.stop();
     m_fade.clear();
     m_source.reset();
     m_next.reset();

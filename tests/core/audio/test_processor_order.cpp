@@ -1,6 +1,10 @@
 // 處理器鏈的排序權重（AC-21-7：ReplayGain → 等化器 → 取樣率轉換 → 音量）：
 // 依權重由小到大串接、同權重照註冊順序，不受註冊（模組啟動）順序影響。
+// 非位元完美原因的順序（T-194，P-115）：在處理器之前發生的 DSD 轉 PCM、處理器、升頻、音量，
+// 最後才是輸出端的原因（浮點轉整數、共享模式）。播放列與輸出面板共用。
 #include "engine_helpers.h"
+#include "fake_dsd_converter.h"
+#include "fake_rate_converter.h"
 
 #include "audio/processor_chain_impl.h"
 
@@ -10,14 +14,21 @@
 #include <cstring>
 
 using auralis::AudioFormat;
+using auralis::DeviceCaps;
 using auralis::IProcessor;
 using auralis::IProcessorFactory;
 using auralis::ProcessorChain;
 using auralis::core::CaptureBackend;
 using auralis::core::PlaybackEngine;
 using auralis::core::ProcessorChainImpl;
+using auralis::test::cd;
+using auralis::test::dsdOutputFormat;
+using auralis::test::FakeRateConverter;
 using auralis::test::fastCapture;
+using auralis::test::makeNoise;
 using auralis::test::MemorySource;
+using auralis::test::RecordingProcessorFactory;
+using auralis::test::ToPcmDsdSink;
 using auralis::test::waitFinished;
 
 namespace {
@@ -84,6 +95,46 @@ double firstSample(const QByteArray& data, qint64 frame) {
     return value / 2147483648.0;
 }
 
+/// 輸出端會改變訊號的後端：可設成共享模式（signalChange）與不收浮點（回報整數格式）。
+class PathBackend final : public auralis::IOutputBackend, public auralis::DeviceCapsSource {
+public:
+    PathBackend(QString change, bool integerOnly)
+        : m_change(std::move(change)), m_integerOnly(integerOnly), m_capture(fastCapture()) {}
+
+    QString name() const override { return QStringLiteral("輸出端測試"); }
+    auralis::Result<AudioFormat> open(const AudioFormat& requested) override {
+        auto opened = m_capture.open(requested);
+        if (opened && m_integerOnly && requested.isFloat) {
+            AudioFormat device = requested;
+            device.isFloat = false;
+            return device;
+        }
+        return opened;
+    }
+    auralis::Result<bool> start(auralis::IRenderSource& source) override {
+        return m_capture.start(source);
+    }
+    void stop() noexcept override { m_capture.stop(); }
+    void close() noexcept override { m_capture.close(); }
+    auralis::OutputErrorKind lastErrorKind() const noexcept override {
+        return auralis::OutputErrorKind::Other;
+    }
+    std::optional<auralis::OutputError> playbackError() const override { return std::nullopt; }
+    QString signalChange() const override { return m_change; }
+    DeviceCaps deviceCaps(quint16 channels) override {
+        (void)channels;
+        DeviceCaps caps;
+        caps.rates = {44100, 88200, 176400, 352800, 705600};
+        caps.maxBits = 32;
+        return caps;
+    }
+
+private:
+    QString m_change;
+    bool m_integerOnly;
+    CaptureBackend m_capture;
+};
+
 } // namespace
 
 TEST_CASE("AC-21-7：處理器反向註冊仍依排序權重由小到大串接") {
@@ -146,4 +197,64 @@ TEST_CASE("AC-21-7：播放中新加的處理器從下一首起作用，排在�
     CHECK(status.value().reasons == QStringList{QStringLiteral("加"), QStringLiteral("乘")});
     REQUIRE(waitFinished(engine));
     CHECK(firstSample(second.captured(), 100) == Catch::Approx(0.25).margin(1e-4));
+}
+
+TEST_CASE("AC-02-3（T-194）：等化器＋升頻＋音量＋浮點轉整數＋共享模式，輸出端的原因排最後") {
+    const QByteArray pcm = makeNoise(cd(), 4410, 11);
+    ProcessorChainImpl chain;
+    chain.add(std::make_shared<RecordingProcessorFactory>(QStringLiteral("等化器"), 1.0), 200);
+    auto converter = std::make_shared<FakeRateConverter>(0, 705600);
+    converter->floatOutput = true;
+    chain.setRateConverter(converter);
+    PlaybackEngine engine(chain);
+    engine.setVolume(85);
+    PathBackend backend(QStringLiteral("共享模式"), true);
+    auto status = engine.play(std::make_unique<MemorySource>(cd(), pcm), backend);
+    REQUIRE(status.hasValue());
+    const auto& s = status.value();
+    CHECK_FALSE(s.bitPerfect);
+    CHECK(s.reasons ==
+          QStringList{QStringLiteral("等化器"), QStringLiteral("升頻 44.1 → 705.6 kHz"),
+                      QStringLiteral("音量 85%"), QStringLiteral("浮點轉成 32 bit 整數"),
+                      QStringLiteral("共享模式")});
+    // 服務層暫停中改音量時照這個位置換掉或插入
+    CHECK(s.volumeAt == 2);
+    REQUIRE(waitFinished(engine));
+}
+
+TEST_CASE("AC-02-3（T-194）：音量 100% 時沒有音量那一項，插入位置仍在輸出端原因之前") {
+    const QByteArray pcm = makeNoise(cd(), 4410, 12);
+    ProcessorChainImpl chain;
+    chain.add(std::make_shared<RecordingProcessorFactory>(QStringLiteral("等化器"), 1.0), 200);
+    PlaybackEngine engine(chain);
+    PathBackend backend(QStringLiteral("共享模式"), false);
+    auto status = engine.play(std::make_unique<MemorySource>(cd(), pcm), backend);
+    REQUIRE(status.hasValue());
+    CHECK(status.value().reasons ==
+          QStringList{QStringLiteral("等化器"), QStringLiteral("共享模式")});
+    CHECK(status.value().volumeAt == 1);
+    engine.setVolume(70);
+    const auto changed = engine.status();
+    CHECK(changed.reasons == QStringList{QStringLiteral("等化器"), QStringLiteral("音量 70%"),
+                                         QStringLiteral("共享模式")});
+    CHECK(changed.volumeAt == 1);
+    REQUIRE(waitFinished(engine));
+}
+
+TEST_CASE("AC-02-3（T-194）：DSD 轉 PCM 在處理器之前發生，排第一個；共享模式仍在最後") {
+    const AudioFormat dsd = dsdOutputFormat(2822400);
+    const QByteArray data(4410 * dsd.bytesPerFrame(), '\x55');
+    ProcessorChainImpl chain;
+    chain.add(std::make_shared<RecordingProcessorFactory>(QStringLiteral("等化器"), 1.0), 200);
+    PlaybackEngine engine(chain);
+    engine.setDsdSink(std::make_shared<ToPcmDsdSink>());
+    engine.setVolume(50);
+    PathBackend backend(QStringLiteral("共享模式"), false);
+    auto status = engine.play(std::make_unique<MemorySource>(dsd, data), backend);
+    REQUIRE(status.hasValue());
+    CHECK(status.value().reasons ==
+          QStringList{QStringLiteral("DSD 轉 PCM"), QStringLiteral("等化器"),
+                      QStringLiteral("音量 50%"), QStringLiteral("共享模式")});
+    CHECK(status.value().volumeAt == 2);
+    REQUIRE(waitFinished(engine));
 }

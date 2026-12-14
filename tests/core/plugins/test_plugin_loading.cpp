@@ -175,16 +175,22 @@ TEST_CASE("AC-03-0：DLL 和這個版本的官方外掛雜湊不符時不載入�
             false);
         fixture.official.push_back({QStringLiteral("fake-hash"), QByteArray(64, '0')});
     }
-    SECTION("不在官方清單") {
-        fixture.install(
-            QStringLiteral("fake-hash"), QStringLiteral("ok"),
-            PluginFixture::manifest(QStringLiteral("fake-hash"), QStringLiteral("hash.dll")),
-            false);
-    }
     PluginRegistryImpl registry;
     const PluginStatus status = loadOne(fixture, QStringLiteral("fake-hash"), registry);
     CHECK(status.state == PluginStatus::State::FileMismatch);
     CHECK(status.reason.contains(QStringLiteral("不是這個版本的官方外掛")));
+    CHECK(registry.loaded(PluginType::Output).isEmpty());
+}
+
+TEST_CASE("AC-25-2：不在官方清單的外掛是第三方，沒有確認時不載入（T-176 起取代「檔案不符」）") {
+    PluginFixture fixture(QStringLiteral("load-hash-third"));
+    fixture.install(
+        QStringLiteral("fake-hash"), QStringLiteral("ok"),
+        PluginFixture::manifest(QStringLiteral("fake-hash"), QStringLiteral("hash.dll")), false);
+    PluginRegistryImpl registry;
+    const PluginStatus status = loadOne(fixture, QStringLiteral("fake-hash"), registry);
+    CHECK(status.state == PluginStatus::State::FileChanged);
+    CHECK(status.thirdParty);
     CHECK(registry.loaded(PluginType::Output).isEmpty());
 }
 

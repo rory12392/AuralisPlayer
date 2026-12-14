@@ -77,11 +77,14 @@ install(FILES "${_auralis_vcpkg_share}/zlib/copyright" DESTINATION ${CMAKE_INSTA
     RENAME zlib.txt)
 install(FILES src/ui/fonts/OFL-Jost.txt src/ui/fonts/OFL-IBMPlexMono.txt
     DESTINATION ${CMAKE_INSTALL_BINDIR}/licenses)
+# kissfft（M-10）：vcpkg 的 copyright 只有上游 COPYING（指向 LICENSES/BSD-3-Clause，沒有條款全文），
+# 所以用 repo 的 cmake/licenses/kissfft.txt：COPYING 原文＋上游 BSD-3-Clause 條款原文（填入 COPYING 的版權行）
+install(FILES cmake/licenses/kissfft.txt DESTINATION ${CMAKE_INSTALL_BINDIR}/licenses)
 # 部署後檢查授權檔：少了就讓打包失敗
 set(_auralis_license_files LICENSE THIRD-PARTY-NOTICES.txt licenses/GPL-3.0.txt licenses/FFmpeg.txt
     licenses/TagLib.txt licenses/TagLib-MPL-1.1.txt licenses/utfcpp.txt licenses/uchardet.txt
     licenses/SQLite.txt licenses/libebur128.txt licenses/zlib.txt licenses/OFL-Jost.txt
-    licenses/OFL-IBMPlexMono.txt)
+    licenses/OFL-IBMPlexMono.txt licenses/kissfft.txt)
 install(CODE "
     set(_auralis_root \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}\")
     foreach(_auralis_file ${_auralis_license_files})

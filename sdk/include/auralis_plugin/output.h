@@ -8,9 +8,11 @@
  * - createFactory 只在 UI 執行緒、模組啟動時呼叫。
  * - 工廠的 devices、create、name、note 與後端的 open、start、stop、close、playbackError、
  *   signalChange 在主程式的非即時執行緒呼叫（同一個物件同一時間只有一條執行緒）。
+ *   工廠與後端的 destroy、lastError，後端的 name、deviceCaps 也一樣（不一定是 UI 執行緒）。
  * - 後端在自己的即時音訊執行緒（驅動的回呼）呼叫 AuralisRenderSource.render。那條執行緒要登記
  *   MMCSS「Pro Audio」，並遵守即時路徑規則：不配置記憶體、不加鎖、不 I/O、不呼叫主程式的其他函式
  *   （含 AuralisHostApi.log）、不丟例外。
+ * 說明文件：sdk/docs/output.md。
  */
 #ifndef AURALIS_PLUGIN_OUTPUT_H
 #define AURALIS_PLUGIN_OUTPUT_H
@@ -53,7 +55,9 @@ typedef struct AuralisOutputFactoryParams {
     /** 主視窗的 HWND（給驅動 init；0 時外掛自己用桌面視窗）。 */
     uintptr_t window;
     /** 原生 DSD 不能用、改送 DoP 時給使用者的提示（UTF-8）。任何非即時執行緒呼叫，
-     *  主程式自己轉回 UI 執行緒；message 只在呼叫期間有效。可以是 NULL（不提示）。 */
+     *  主程式自己轉回 UI 執行緒；message 只在呼叫期間有效。可以是 NULL（不提示）。
+     *  這個結構只在 createFactory 期間有效；noticeContext 與 notice 的值可以保存，到工廠 destroy
+     *  之前都能用。 */
     void* noticeContext;
     void(AURALIS_CALL* notice)(void* context, const char* message);
 } AuralisOutputFactoryParams;

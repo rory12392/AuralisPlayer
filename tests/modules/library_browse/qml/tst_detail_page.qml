@@ -65,6 +65,9 @@ Item {
         }
 
         function test_keyboard() {
+            // T-200：最上面是音樂庫分頁列（S-21，Tab 順序在內容之前），先經過它
+            keyClick(Qt.Key_Tab)
+            verify(find(page, "libraryTabs").activeFocusItemInside())
             keyClick(Qt.Key_Tab)
             const play = find(page, "albumPlay")
             verify(play.activeFocus)

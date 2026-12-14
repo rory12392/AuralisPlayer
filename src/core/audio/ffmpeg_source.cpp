@@ -5,6 +5,9 @@
 #include "audio/ffmpeg_source_impl.h"
 
 #include <QFileInfo>
+#include <QSet>
+
+#include <mutex>
 
 extern "C" {
 #include <libavutil/avstring.h>
@@ -120,6 +123,46 @@ QString foreignFormatName(const QByteArray& utf8Path) {
     return QString::fromUtf8(format->long_name != nullptr ? format->long_name : format->name);
 }
 
+/// 只用白名單開檔；format 是 nullptr 時由 FFmpeg 探測內容。
+int openInput(AVFormatContext** raw, const QByteArray& utf8Path, const AVInputFormat* format) {
+    AVDictionary* options = nullptr;
+    av_dict_set(&options, "protocol_whitelist", kProtocolWhitelist, 0);
+    av_dict_set(&options, "format_whitelist", kFormatWhitelist, 0);
+    const int rc = avformat_open_input(raw, utf8Path.constData(), format, &options);
+    av_dict_free(&options);
+    return rc;
+}
+
+/// 探測失敗時可以改依副檔名指定的 demuxer。FFmpeg 9.0.2 的 mpegts 探測對開頭有 188／192／204
+/// 位元組週期的內容給滿分，規則的測試音 WAV 因此被當成 MPEG-TS（白名單外，EINVAL），AIFF 則和
+/// mpegts 同分而無法決定（INVALIDDATA）。只列實測會中的格式；FLAC、WavPack 有自己的標頭且資料
+/// 是壓縮的，實測不會中。
+const char* demuxerForSuffix(const QString& suffix) {
+    const QString lower = suffix.toLower();
+    if (lower == u"wav") {
+        return "wav";
+    }
+    if (lower == u"aif" || lower == u"aiff" || lower == u"aifc") {
+        return "aiff";
+    }
+    return nullptr;
+}
+
+/// 探測結果被副檔名覆寫時寫一行日誌；同一個檔只寫一次（換曲、跳轉重開不重複）。
+void logProbeOverride(const QString& path, const char* demuxer) {
+    static std::mutex mutex;
+    static QSet<QString> logged;
+    {
+        const std::lock_guard lock(mutex);
+        if (logged.contains(path)) {
+            return;
+        }
+        logged.insert(path);
+    }
+    qCInfo(lcFfmpeg).noquote() << "內容探測不出" << demuxer << "格式，依副檔名指定格式開啟："
+                               << path;
+}
+
 } // namespace
 
 QString ffmpegMessage(int code) {
@@ -138,16 +181,22 @@ Result<std::unique_ptr<IAudioSource>> FfmpegSource::open(const QString& path) {
     auto source = std::make_unique<FfmpegSource>();
     AVFormatContext* raw = nullptr;
     // FFmpeg 在 Windows 把 UTF-8 路徑轉成寬字元開檔（唯讀、共用讀寫），所以 Unicode 路徑可以直接用
-    AVDictionary* options = nullptr;
-    av_dict_set(&options, "protocol_whitelist", kProtocolWhitelist, 0);
-    av_dict_set(&options, "format_whitelist", kFormatWhitelist, 0);
     const QByteArray utf8Path = path.toUtf8();
-    int rc = avformat_open_input(&raw, utf8Path.constData(), nullptr, &options);
-    av_dict_free(&options);
+    const QString suffix = QFileInfo(path).suffix();
+    int rc = openInput(&raw, utf8Path, nullptr);
+    if (rc == AVERROR(EINVAL) || rc == AVERROR_INVALIDDATA) {
+        // 探測誤判時依副檔名再開一次；內容真的不是這個格式（例：Wave64 存成 .wav）會在讀檔頭時
+        // 失敗，那時照下面原本的錯誤說明
+        const char* demuxer = demuxerForSuffix(suffix);
+        const AVInputFormat* forced = demuxer != nullptr ? av_find_input_format(demuxer) : nullptr;
+        if (forced != nullptr && openInput(&raw, utf8Path, forced) >= 0) {
+            logProbeOverride(path, demuxer);
+            rc = 0;
+        }
+    }
     if (rc < 0) {
         Error error = ffmpegError(rc, "avformat_open_input");
         // 副檔名和內容不符（例：Wave64 存成 .wav）：內容是白名單以外的格式時說清楚
-        const QString suffix = QFileInfo(path).suffix();
         const QString foreign =
             rc == AVERROR(EINVAL) && !suffix.isEmpty() ? foreignFormatName(utf8Path) : QString();
         if (!foreign.isEmpty()) {

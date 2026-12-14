@@ -34,6 +34,14 @@ public:
     std::optional<AudioFormat> outputFormat(const AudioFormat& source,
                                             const DeviceCaps& caps) override {
         ++outputFormatCalls;
+        if (sameRateOutput) {
+            // 外掛給了格式、但取樣率沒有比來源高（T-197）
+            AudioFormat out = source;
+            out.bits = 24;
+            out.container = 32;
+            out.isFloat = false;
+            return out;
+        }
         quint32 best = 0;
         for (quint32 rate : caps.rates) {
             if (rate % source.rate == 0 && rate <= m_maxRate && rate > best) {
@@ -45,9 +53,10 @@ public:
         }
         AudioFormat out;
         out.rate = best;
-        out.bits = 24;
+        out.bits = floatOutput ? 32 : 24;
         out.container = 32;
         out.channels = source.channels;
+        out.isFloat = floatOutput;
         return out;
     }
     Result<bool> prepare(const AudioFormat& input, const AudioFormat& output) override {
@@ -132,6 +141,10 @@ public:
     /// drain 回報錯誤。
     std::atomic<bool> failDrain{false};
     bool failPrepare = false;
+    /// outputFormat 一律回來源取樣率的格式（不高於來源）。
+    bool sameRateOutput = false;
+    /// 輸出 32 位元浮點（預設 24-in-32 整數；T-194 驗證裝置不收浮點時的原因順序）。
+    bool floatOutput = false;
     /// 第幾次（從 1 算）起 prepare 失敗；0 表示不失敗（接續時準備失敗用）。
     int failPrepareFrom = 0;
     AudioFormat lastInput;

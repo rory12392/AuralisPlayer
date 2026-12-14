@@ -9,10 +9,12 @@
  * 樣本：一律交錯（LRLR…）的 64 位元浮點（double），滿刻度 ±1.0；DSD 位元流不經過 dsp。
  *
  * 執行緒：
- * - outputFormat 與各 create 在主程式的非即時執行緒呼叫（可以配置記憶體）。
+ * - outputFormat 與各 create 在主程式的非即時執行緒呼叫（可以配置記憶體）；各 destroy 與
+ *   lastError 也在非即時執行緒（不一定是 UI 執行緒）。
  * - process、drain、reset、latencyFrames 在解碼執行緒呼叫，同一個物件同一時間只有一條執行緒：
  *   不配置記憶體、不加鎖、不 I/O、不丟例外（失敗回傳錯誤碼，主程式只停用這個外掛，
  *   其他處理照常、播放不中斷）。
+ * 說明文件：sdk/docs/processor.md。
  */
 #ifndef AURALIS_PLUGIN_DSP_H
 #define AURALIS_PLUGIN_DSP_H
@@ -111,13 +113,15 @@ typedef struct AuralisRateConverterApi {
                                        int64_t outCapacity, AuralisProcessResult* result);
     /** 清掉濾波狀態（跳轉時）。 */
     void(AURALIS_CALL* reset)(AuralisRateConverter* converter);
-    /** 最近一次失敗的原因，沒有時是空字串。 */
+    /** 最近一次失敗的原因，沒有時是空字串。create 失敗時（沒有物件）主程式以 NULL 呼叫它
+     *  取原因，外掛要接受 NULL。 */
     const char*(AURALIS_CALL* lastError)(AuralisRateConverter* converter);
     /** 目前要讓使用者知道、但不是錯誤的一句話（UTF-8；例：「GPU 不能用，改用 CPU」），沒有時回
      *  NULL 或空字串。主程式顯示在通知列，同一句不重複顯示；情況沒變時請一直回同一句。
      *  不帶轉換器：說的是整個外掛的狀態，主程式不必知道目前是哪一個轉換器物件。
-     *  執行緒：主程式在非即時執行緒呼叫（建立轉換器後、換曲與停止時、播放中約每秒一次），
-     *  可能和同一個外掛的 process 同時進行，外掛要自己讓它執行緒安全（例：原子變數指向靜態字串）；
+     *  執行緒：主程式在 UI 執行緒（非即時）呼叫：升頻狀態改變時（建立轉換器後、停止時；換曲而
+     *  狀態相同時不另外讀）與播放中約每秒一次。可能和同一個外掛的其他任何函式（create、destroy、
+     *  reset、process 等）同時進行，外掛要自己讓它執行緒安全（例：原子變數指向靜態字串）；
      *  回傳的字串由外掛持有，有效到下一次呼叫 statusMessage。
      *  後來加的欄位（ABI 不升）：可以是 NULL；讀的一方用 AURALIS_HAS_FIELD 判斷，沒有就當成沒有
      *  訊息。 */

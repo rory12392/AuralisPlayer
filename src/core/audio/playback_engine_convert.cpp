@@ -5,9 +5,13 @@
 #include "audio/playback_engine.h"
 
 #include <QCoreApplication>
+#include <QLoggingCategory>
 
 #include <algorithm>
 #include <cstring>
+#include <iterator>
+
+Q_DECLARE_LOGGING_CATEGORY(lcEngine)
 
 namespace auralis::core {
 
@@ -19,10 +23,20 @@ constexpr qint64 kConvertMargin = 256;
 constexpr int kDsdPcmMinOrder = 101;
 /// PCM 轉 DSD 時問包裝器的 DSD 位元率：DSD64、DSD128、DSD256、DSD512。
 constexpr quint32 kDsdRates[] = {2822400, 5644800, 11289600, 22579200};
+/// 核心送得出的 DSD 速率上限：不知道裝置能力時，轉換器回的 DSD 超過它就不採用（外掛違約）。
+constexpr quint32 kMaxDsdRate = *std::max_element(std::begin(kDsdRates), std::end(kDsdRates));
 
 /// 取樣率的 kHz 文字：44100 → 44.1、352800 → 352.8、96000 → 96。
 QString khz(quint32 rate) {
     return QString::number(rate / 1000.0, 'g', 6);
+}
+
+/// rates 裡有比 source 高的同族取樣率（source 的 2 的次方倍）。
+bool hasHigherFamilyRate(quint32 source, const QList<quint32>& rates) {
+    return source > 0 && std::any_of(rates.begin(), rates.end(), [source](quint32 rate) {
+               const quint32 ratio = rate / source;
+               return rate > source && rate % source == 0 && (ratio & (ratio - 1)) == 0;
+           });
 }
 
 } // namespace
@@ -106,14 +120,42 @@ PlaybackEngine::OutputPlan PlaybackEngine::planOutput(const AudioFormat& source)
     }
     plan.state = RateConversionStatus::State::NotHigher;
     const std::optional<AudioFormat> out = m_converter->outputFormat(source, m_caps);
+    // 不轉換的兩種原因分開（T-197）：轉換器不給格式而裝置有更高的同族取樣率、或給了不採用的
+    // 格式是 Unsupported；給的格式不高於來源、或裝置本來就沒有更高的是 NotHigher
+    if (!out) {
+        if (hasHigherFamilyRate(source.rate, m_caps.rates)) {
+            plan.state = RateConversionStatus::State::Unsupported;
+        }
+        return plan;
+    }
     // 轉換器只能改取樣率與位元深度，或調變成 DSD：聲道不同、PCM 沒有比來源高的不採用
-    // 這次播放中以這個格式開不了裝置的也不採用（openOutput 退回原取樣率）
-    if (!out || !out->isValid() || out->channels != source.channels || *out == m_rejectedOutput) {
+    if (!out->isValid() || out->channels != source.channels) {
+        plan.state = RateConversionStatus::State::Unsupported;
+        return plan;
+    }
+    // 這次播放中以這個格式開不了裝置的也不採用（openOutput 退回原取樣率，NotHigher）；
+    // 超過 DSD 速率上限而記下的照第一次的 Unsupported
+    if (*out == m_rejectedOutput) {
+        if (out->dsdRate > kMaxDsdRate) {
+            plan.state = RateConversionStatus::State::Unsupported;
+        }
         return plan;
     }
     if (out->dsdRate != 0) {
         // PCM 轉 DSD：DSD 框的排法（rate 0、bits 1、container 32）；送不送得出由 openOutput 判斷
         if (out->rate != 0 || out->bits != 1 || out->container != 32) {
+            plan.state = RateConversionStatus::State::Unsupported;
+            return plan;
+        }
+        // 不知道能力時照 DSD 直接開（T-158），但超過核心的速率上限不開：當成不採用的格式，
+        // 記成這次播放不再試的格式，警告只寫一次
+        if (m_caps.rates.isEmpty() && out->dsdRate > kMaxDsdRate) {
+            qCWarning(lcEngine).noquote()
+                << QStringLiteral("轉換器輸出 DSD 速率 %1 超過上限 %2，照原取樣率播")
+                       .arg(out->dsdRate)
+                       .arg(kMaxDsdRate);
+            m_rejectedOutput = *out;
+            plan.state = RateConversionStatus::State::Unsupported;
             return plan;
         }
         plan.state = RateConversionStatus::State::ToDsd;
@@ -249,7 +291,8 @@ void PlaybackEngine::applyPlan(Status& status, const OutputPlan& plan) const {
     rate.outputRate =
         status.deviceFormat.rate > 0 ? status.deviceFormat.rate : status.deviceFormat.dsdRate;
     if (plan.state == RateConversionStatus::State::Converting ||
-        plan.state == RateConversionStatus::State::NotHigher) {
+        plan.state == RateConversionStatus::State::NotHigher ||
+        plan.state == RateConversionStatus::State::Unsupported) {
         rate.deviceRates = m_caps.rates;
     }
     status.rateReason.clear();

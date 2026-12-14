@@ -22,6 +22,8 @@ struct PluginLoadResult {
     Kind kind = Kind::Failed;
     /// 失敗的原因（寫給使用者看）。
     QString reason;
+    /// AbiMismatch 而且是介面版本不同（不是結構太小）時，外掛的介面版本；其他情況是 0。
+    int pluginAbi = 0;
     /// 進入點交出的外掛資訊（外掛的靜態資料，DLL 到程式結束都不卸載）。
     const AuralisPluginInfo* info = nullptr;
 };

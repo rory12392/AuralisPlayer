@@ -11,6 +11,7 @@
 #include "fake_playback_service.h"
 #include "folders_controller.h"
 #include "library_playback.h"
+#include "library_tabs.h"
 #include "modules/core_services.h"
 #include "search_controller.h"
 #include "shell/core_bindings.h"
@@ -165,6 +166,17 @@ public:
                                QUrl(QStringLiteral("qrc:/qt/qml/Auralis/Lib/AlbumPage.qml")), 0});
     }
 
+    /// 音樂庫頁與四個舊 id 的別名（T-200，照模組 start() 的登記）。
+    Q_INVOKABLE void addLibraryPages() {
+        const QUrl source(QStringLiteral("qrc:/qt/qml/Auralis/Lib/LibraryPage.qml"));
+        m_services.ui.addSidebarPage(
+            {QStringLiteral("library"), QStringLiteral("音樂庫"), source, 10});
+        for (const char* id :
+             {"library/albums", "library/artists", "library/folders", "library/tracks"}) {
+            m_services.ui.addPage({QString::fromLatin1(id), QStringLiteral("音樂庫"), source, 0});
+        }
+    }
+
     /// 藝人頁（T-25：開頁參數 {artist}）。
     Q_INVOKABLE void addArtistsPage() {
         m_services.ui.addSidebarPage(
@@ -198,6 +210,8 @@ public slots:
         mod::lib::SearchController::setInstance(m_search.get());
         m_columns = std::make_unique<mod::lib::TrackColumnsSetting>(nullptr);
         mod::lib::TrackColumnsSetting::setInstance(m_columns.get());
+        m_tabs = std::make_unique<mod::lib::LibraryTabs>(nullptr);
+        mod::lib::LibraryTabs::setInstance(m_tabs.get());
         m_playback = std::make_unique<mod::lib::LibraryPlayback>(m_fake, *m_search);
         mod::lib::LibraryPlayback::setInstance(m_playback.get());
         m_albums =
@@ -237,6 +251,7 @@ private:
     std::unique_ptr<ui::LibraryController> m_libraryUi;
     std::unique_ptr<mod::lib::SearchController> m_search;
     std::unique_ptr<mod::lib::TrackColumnsSetting> m_columns;
+    std::unique_ptr<mod::lib::LibraryTabs> m_tabs;
     std::unique_ptr<mod::lib::LibraryPlayback> m_playback;
     std::unique_ptr<mod::lib::AlbumsController> m_albums;
     std::unique_ptr<mod::lib::AlbumDetailController> m_albumDetail;

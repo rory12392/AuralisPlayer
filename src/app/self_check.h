@@ -59,6 +59,8 @@ QJsonObject ffmpegBuildInfo();
 void collectModuleErrors(SelfCheckReport& report);
 
 /// 唯讀查詢輸出裝置（列舉、IsFormatSupported），不初始化、不發聲；查詢失敗寫進該項的 error。
+/// 例外是 ASIO：能力要開了才知道，所以每個驅動開一次 PCM（不開始播放）列出原生 DSD 的位元率
+/// （nativeDsdRates，每個一行），問完切回 PCM 並關閉。
 QJsonArray probeOutputs(const core::OutputRegistryImpl& registry);
 
 QByteArray toJson(const SelfCheckReport& report);

@@ -21,6 +21,9 @@ using State = core::PluginStatus::State;
 using Pending = core::PluginStatus::Pending;
 
 QString stateText(const core::PluginStatus& status) {
+    if (status.thirdParty && core::isAbiIncompatible(status)) {
+        return PluginsController::tr("介面版本不相容");
+    }
     switch (status.state) {
     case State::Enabled:
         return PluginsController::tr("已啟用");
@@ -34,11 +37,45 @@ QString stateText(const core::PluginStatus& status) {
         return PluginsController::tr("這一版不支援");
     case State::NotInstalled:
         return PluginsController::tr("重新啟動後安裝");
+    case State::FileChanged:
+        return PluginsController::tr("檔案已變更，未載入");
+    case State::InitFailed:
+        return PluginsController::tr("初始化失敗，已停用");
+    case State::SuspectedCrash:
+        return PluginsController::tr("疑似造成當掉，已停用");
     case State::Invalid:
     case State::LoadFailed:
         break;
     }
     return status.reason.isEmpty() ? PluginsController::tr("無法載入") : status.reason;
+}
+
+/// 第三方外掛新狀態在狀態下一行的原因（S-16 2a）；其他狀態沒有。
+QString reasonText(const core::PluginStatus& status) {
+    if (status.thirdParty && core::isAbiIncompatible(status)) {
+        return PluginsController::tr(
+                   "這個外掛用介面版本 %1，程式需要版本 %2。請向外掛作者取得新版。")
+            .arg(status.pluginAbi)
+            .arg(status.appAbi);
+    }
+    switch (status.state) {
+    case State::InitFailed:
+        return PluginsController::tr("上次啟動時這個外掛沒有完成初始化。"
+                                     "確定問題已解決時可以重新勾選「啟用」，重新啟動後生效。");
+    case State::SuspectedCrash:
+        return PluginsController::tr("上次程式在播放中異常結束時，這個外掛正在使用。"
+                                     "確定和它無關時可以重新勾選「啟用」，重新啟動後生效。");
+    case State::FileChanged:
+        // 「未確認」「確認紀錄讀不到」和「檔案已變更」共用這個狀態：檔案真的變了才用畫面規格那句，
+        // 其他的照外掛管理給的原因寫（例：還沒有確認這個第三方外掛）
+        if (status.reason.contains(QStringLiteral("上次確認時不同"))) {
+            return PluginsController::tr(
+                "外掛資料夾的檔案和你上次確認時不同。重新確認後才會載入。");
+        }
+        return status.reason;
+    default:
+        return {};
+    }
 }
 
 /// StatusTag 的 variant：能用的是 neutral、停用是 idle、不能載入的是 signal（琥珀只給位元完美）。
@@ -112,7 +149,10 @@ QString withTrademark(QString name) {
 }
 
 QVariantMap row(const core::PluginStatus& status) {
-    const bool installed = status.state == State::Enabled || status.state == State::Disabled;
+    // 自動停用（T-177）的也能勾回「啟用」：就是手動重新啟用（同時清掉自動停用紀錄）
+    const bool installed = status.state == State::Enabled || status.state == State::Disabled ||
+                           status.state == State::InitFailed ||
+                           status.state == State::SuspectedCrash;
     bool enabled = status.state == State::Enabled;
     if (status.pending == Pending::Enable) {
         enabled = true;
@@ -136,6 +176,11 @@ QVariantMap row(const core::PluginStatus& status) {
         {QStringLiteral("builtin"), status.builtin},
         {QStringLiteral("asio"), asio},
         {QStringLiteral("asioStatus"), asio ? asioStatus(&status) : QString()},
+        {QStringLiteral("thirdParty"), status.thirdParty},
+        {QStringLiteral("reasonText"), reasonText(status)},
+        // 「檔案已變更」：「啟用」換成「重新確認…」；確認過（重新啟動後啟用）就不再出現
+        {QStringLiteral("canReconfirm"),
+         status.state == State::FileChanged && status.pending == Pending::None},
     };
 }
 
@@ -145,9 +190,30 @@ PluginsBackend PluginsBackend::from(core::PluginManager& manager) {
     return {[&manager] { return manager.list(); },
             [&manager](const QString& path) { return manager.importPlugin(path); },
             [&manager](const QString& id) { return manager.remove(id); },
-            [&manager](const QString& id, bool enabled) {
-                return manager.setEnabled(id, enabled);
+            [&manager](const QString& id, bool enabled) { return manager.setEnabled(id, enabled); },
+            [&manager] { return manager.newlyAutoDisabled(); },
+            [&manager](const QString& path) { return manager.inspectPlugin(path); },
+            [&manager](const QString& path) { return manager.importPlugin(path, true); },
+            [&manager](const QString& id) {
+                return manager.reconfirmPlugin(id);
             }};
+}
+
+QVariantList PluginsController::autoDisabled() const {
+    QVariantList result;
+    if (!m_backend.autoDisabled) {
+        return result;
+    }
+    for (const auto& plugin : m_backend.autoDisabled()) {
+        result.append(QVariantMap{
+            {QStringLiteral("id"), plugin.id},
+            {QStringLiteral("name"), plugin.name},
+            {QStringLiteral("kind"), plugin.kind == core::PluginCrashKind::SuspectedCrash
+                                         ? QStringLiteral("suspectedCrash")
+                                         : QStringLiteral("initFailed")},
+        });
+    }
+    return result;
 }
 
 PluginsController::PluginsController(PluginsBackend backend, Dialogs* dialogs, QObject* parent)
@@ -228,7 +294,20 @@ void PluginsController::importFile(const QUrl& file) {
                         "請解開外掛的 zip 後選裡面的 plugin.json 或 DLL。")});
         return;
     }
-    finish(m_backend.importPlugin(QDir::toNativeSeparators(manifest)));
+    importManifest(QDir::toNativeSeparators(manifest));
+}
+
+QVariantMap PluginsController::confirmRequest(const QString& mode,
+                                              const core::PluginInspection& info,
+                                              const QString& manifest) {
+    return {{QStringLiteral("mode"), mode},
+            {QStringLiteral("id"), info.id},
+            {QStringLiteral("name"), info.name},
+            {QStringLiteral("typeText"), typeText(info.type)},
+            {QStringLiteral("version"), info.version},
+            {QStringLiteral("abi"), info.abi},
+            {QStringLiteral("folder"), QDir::toNativeSeparators(info.folder)},
+            {QStringLiteral("manifest"), manifest}};
 }
 
 void PluginsController::confirmRemove(const QString& id) {
@@ -286,6 +365,10 @@ void PluginsController::setOpenUrlHook(std::function<bool(const QUrl&)> hook) {
 
 void PluginsController::setInstance(PluginsController* instance) {
     g_instance = instance;
+}
+
+PluginsController* PluginsController::instance() {
+    return g_instance;
 }
 
 PluginsController* PluginsController::create(QQmlEngine*, QJSEngine*) {

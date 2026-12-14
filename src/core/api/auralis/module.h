@@ -21,6 +21,8 @@ class Dialogs;
 class Notifier;
 class PlatformWindow;
 class PluginRegistry;
+class OutputMonitor;
+class WindowMode;
 
 /// 模組的基本資料。code 是模組代碼（例：LIB），也是設定段落 modules/<code>/ 的名稱。
 struct ModuleInfo {
@@ -55,6 +57,10 @@ public:
     virtual PlatformWindow& platformWindow() = 0;
     /// 已載入的外掛（`<auralis/plugins.h>`）；模組只取自己接手的類型（例：OUT 取 output）。
     virtual PluginRegistry& plugins() = 0;
+    /// 輸出監看（`<auralis/output_monitor.h>`）：讀正在聽到的 PCM 給視覺化用。
+    virtual OutputMonitor& outputMonitor() = 0;
+    /// 視窗模式（`<auralis/window_mode.h>`）：登記替代視窗（迷你播放器）、切換主視窗與替代視窗。
+    virtual WindowMode& windowMode() = 0;
 };
 
 /// 功能模組。停用或壞掉時程式照常運作：start() 丟出的例外由核心接住、記錄並把模組標記為失敗。

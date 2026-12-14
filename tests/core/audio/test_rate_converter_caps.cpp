@@ -336,6 +336,31 @@ TEST_CASE("AC-28-4：不知道能力時照 DSD 開，裝置真的不收該 DSD �
     CHECK(backend.opened[0].dsdRate == 5644800);
 }
 
+TEST_CASE("AC-28-4：不知道能力時超過核心 DSD 速率上限的不開，照原取樣率播（T-196）") {
+    // 外掛違約回 DSD1024：照「外掛回了不採用的格式」處理；DSD256 照舊以 DSD 開
+    const quint32 rate = GENERATE(11289600u, 45158400u);
+    const bool overCap = rate > 22579200;
+    ProcessorChainImpl chain;
+    chain.setRateConverter(std::make_shared<FakeDsdConverter>(rate, true));
+    PlaybackEngine engine(chain);
+    engine.setDsdSink(std::make_shared<PassthroughDsdSink>());
+    OpenCapsBackend backend(capsTo192());
+    const QByteArray data = makeNoise(cd(), 4410, 51);
+    auto status = engine.play(std::make_unique<MemorySource>(cd(), data), backend);
+    REQUIRE(status.hasValue());
+    // 超過上限算外掛回了不採用的格式（T-197：Unsupported）
+    CHECK(status.value().rate.state == (overCap ? State::Unsupported : State::ToDsd));
+    REQUIRE(waitUntilFinished(engine));
+    engine.stop();
+    const auto sessions = backend.capture().sessions();
+    REQUIRE(sessions.size() == 1);
+    CHECK(sessions[0].format.dsdRate == (overCap ? 0u : rate));
+    if (overCap) {
+        CHECK(sessions[0].format == cd());
+        CHECK(startsWithThenSilence(sessions[0].data, data));
+    }
+}
+
 TEST_CASE("AC-28-4：知道裝置的 PCM 能力而 DSD 速率不在其中時仍不開裝置（T-158 不改這條）") {
     ProcessorChainImpl chain;
     chain.setRateConverter(std::make_shared<FakeDsdConverter>(5644800, true));

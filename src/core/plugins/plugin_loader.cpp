@@ -158,6 +158,7 @@ PluginLoadResult loadPluginDll(const QString& dllPath, const QByteArray& expecte
         FreeLibrary(module);
         if (v1) {
             result.kind = PluginLoadResult::Kind::AbiMismatch;
+            result.pluginAbi = 1;
             result.reason = QStringLiteral("外掛介面版本 1，這一版需要 %1，請更新外掛")
                                 .arg(AURALIS_PLUGIN_ABI_VERSION);
         } else {
@@ -191,6 +192,7 @@ PluginLoadResult loadPluginDll(const QString& dllPath, const QByteArray& expecte
     if (info->structSize < AURALIS_PLUGIN_INFO_MIN_SIZE) {
         mismatch = QStringLiteral("外掛的資訊結構比這一版需要的小，請更新外掛");
     } else if (info->abiVersion != AURALIS_PLUGIN_ABI_VERSION) {
+        result.pluginAbi = static_cast<int>(info->abiVersion);
         mismatch = QStringLiteral("外掛介面版本 %1，這一版需要 %2，請更新外掛")
                        .arg(info->abiVersion)
                        .arg(AURALIS_PLUGIN_ABI_VERSION);

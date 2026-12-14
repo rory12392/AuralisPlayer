@@ -109,6 +109,45 @@ TEST_CASE("AC-20-1：有轉換器但目標不高於來源或裝置能力不明�
     CHECK(converter->processCalls == 0);
 }
 
+TEST_CASE(
+    "AC-20-3：外掛不轉換這個格式（回空）而裝置有更高的同族取樣率時狀態是 Unsupported（T-197）") {
+    const QByteArray pcm = makeNoise(cd(), 22050, 6);
+    ProcessorChainImpl chain;
+    // 上限等於來源：假轉換器回空，裝置卻收得下 88.2／176.4 kHz
+    auto converter = std::make_shared<FakeRateConverter>(0, 44100);
+    chain.setRateConverter(converter);
+    PlaybackEngine engine(chain);
+    CaptureBackend capture(fastCapture());
+    capture.setDeviceCaps(capsTo192());
+    auto status = engine.play(std::make_unique<MemorySource>(cd(), pcm), capture);
+    REQUIRE(status.hasValue());
+    CHECK(status.value().bitPerfect);
+    CHECK(status.value().rate.state == State::Unsupported);
+    CHECK(status.value().rate.deviceRates == capsTo192().rates);
+    REQUIRE(waitFinished(engine));
+    CHECK(startsWithThenSilence(capture.captured(), pcm));
+    CHECK(converter->prepareCalls == 0);
+}
+
+TEST_CASE("AC-20-1：外掛給的格式不高於來源時狀態是 NotHigher，照原取樣率播（T-197）") {
+    const QByteArray pcm = makeNoise(cd(), 22050, 7);
+    ProcessorChainImpl chain;
+    auto converter = std::make_shared<FakeRateConverter>();
+    converter->sameRateOutput = true;
+    chain.setRateConverter(converter);
+    PlaybackEngine engine(chain);
+    CaptureBackend capture(fastCapture());
+    capture.setDeviceCaps(capsTo192());
+    auto status = engine.play(std::make_unique<MemorySource>(cd(), pcm), capture);
+    REQUIRE(status.hasValue());
+    CHECK(status.value().bitPerfect);
+    CHECK(status.value().rate.state == State::NotHigher);
+    CHECK(status.value().rate.deviceRates == capsTo192().rates);
+    REQUIRE(waitFinished(engine));
+    CHECK(startsWithThenSilence(capture.captured(), pcm));
+    CHECK(converter->prepareCalls == 0);
+}
+
 TEST_CASE("AC-21-7：轉換器開著時以它給的格式開裝置，處理順序是處理器 → 轉換器 → 音量") {
     const QByteArray pcm = makeNoise(cd(), 11025, 5);
     ProcessorChainImpl chain;

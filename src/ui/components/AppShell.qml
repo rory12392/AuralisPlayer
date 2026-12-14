@@ -52,6 +52,13 @@ Item {
         enabled: !shell.fullscreen
         onActivated: Navigator.showPanel("panel/lyrics")
     }
+    // 切到迷你播放器（AC-24-1）：主視窗 → 替代視窗；全螢幕中、沒有登記時不作用。
+    // 從替代視窗回來的 Ctrl+M 由替代視窗自己處理（呼叫 WindowMode.showMain()）
+    Shortcut {
+        sequence: "Ctrl+M"
+        enabled: !shell.fullscreen && WindowMode.available
+        onActivated: WindowMode.showAlternate()
+    }
     // 進入／離開全螢幕；沒有登記全螢幕頁時不做事
     Shortcut {
         sequence: "F11"

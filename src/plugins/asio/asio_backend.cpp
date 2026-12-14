@@ -138,18 +138,8 @@ Result<AudioFormat> AsioBackend::openDriver(const AudioFormat& requested) {
     if (!g_active.compare_exchange_strong(idle, this, std::memory_order_acq_rel)) {
         return asioError(QStringLiteral("已有另一個 ASIO 輸出開啟中"), "AsioBackend::open");
     }
-    auto created = m_drivers->create(m_entry.clsid);
-    if (!created) {
-        return created.error();
-    }
-    m_driver = created.value();
-    const HWND window = m_window != 0 ? reinterpret_cast<HWND>(m_window) : GetDesktopWindow();
-    if (!m_driver->init(window)) {
-        char message[128] = {};
-        m_driver->getErrorMessage(message);
-        return asioError(QStringLiteral("ASIO 驅動「%1」無法啟動，裝置可能沒有連接：%2")
-                             .arg(m_entry.name, QString::fromLocal8Bit(message)),
-                         "IASIO::init");
+    if (auto initialized = initDriver(); !initialized) {
+        return initialized.error();
     }
     long inputs = 0;
     long outputs = 0;
@@ -163,7 +153,9 @@ Result<AudioFormat> AsioBackend::openDriver(const AudioFormat& requested) {
                            "IASIO::getChannels");
     }
     // 能力趁驅動還是 PCM 狀態時問（切原生 DSD 後取樣率的意義不同）
-    readCaps();
+    if (auto caps = readCaps(); !caps) {
+        return caps.error();
+    }
     // 單聲道送到前兩個輸出聲道，不然只有左邊有聲音
     const long used = requested.channels == 1 ? std::min(outputs, 2L) : requested.channels;
     // DSD：先試原生 DSD（AC-04-4）；驅動不接受就在同一個驅動上改送 DoP（AC-04-2），
@@ -171,7 +163,11 @@ Result<AudioFormat> AsioBackend::openDriver(const AudioFormat& requested) {
     const DsdFormat dsd = DsdFormat::from(requested);
     AudioFormat pcm = requested;
     if (dsd.isValid()) {
-        if (tryNativeDsd(dsd.dsdRate, used)) {
+        const auto tried = tryNativeDsd(dsd.dsdRate, used);
+        if (!tried) {
+            return tried.error();
+        }
+        if (tried.value()) {
             m_dsdPath = DsdPath::Native;
         } else {
             m_dsdPath = DsdPath::Dop;

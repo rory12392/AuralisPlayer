@@ -17,6 +17,7 @@
 #include "shell/open_files_controller.h"
 #include "shell/output_controller.h"
 #include "shell/player_controller.h"
+#include "shell/plugins_controller.h"
 #include "shell/queue_model.h"
 #include "shell/shell_state.h"
 #include "single_instance.h"
@@ -81,8 +82,12 @@ int runGui(const GuiOptions& options, core::CoreServices& services, core::Module
                                     return lookupNowPlaying(library, track);
                                 });
     // 輸出按鈕與輸出面板（S-02、S-14），播放錯誤的通知（AC-01-3、AC-02-4）
-    ui::OutputController output(services.playback, &services.notifier,
-                                outputHooks(services, settingsPath));
+    // 第三方輸出外掛的列標「（第三方）」（S-14，T-178）：依工廠的 thirdParty() 標記
+    ui::OutputHooks hooks = outputHooks(services, settingsPath);
+    hooks.list = [list = std::move(hooks.list), &outputs = services.outputs] {
+        return ui::markThirdParty(list(), outputs.factories());
+    };
+    ui::OutputController output(services.playback, &services.notifier, std::move(hooks));
     // 歡迎畫面、設定頁的音樂資料夾與掃描報告（S-01、S-16、S-17）
     ui::LibraryController library(services.libraryManager, services.library, &services.dialogs,
                                   &services.notifier);
@@ -169,6 +174,13 @@ int runGui(const GuiOptions& options, core::CoreServices& services, core::Module
         services.navigator.open(
             services.ui.sidebarPages().constFirst().toMap().value(QStringLiteral("id")).toString());
     }
+    // 這次啟動被自動停用的第三方外掛（T-177 的當掉偵測）：通知列＋「外掛設定」（S-16 2a，T-178）
+    if (const auto* pluginsUi = ui::PluginsController::instance()) {
+        pluginsUi->announceAutoDisabled(services.notifier, [&navigator = services.navigator] {
+            navigator.open(QStringLiteral("settings"),
+                           {{QStringLiteral("section"), QStringLiteral("plugins")}});
+        });
+    }
     // 截圖的 &panel=：截圖前才切面板頁籤（佇列曲目數改變時頁籤會重建、回到第一個），和 Ctrl+L
     // 一樣走 Navigator.showPanel（收合時先展開）；對不到已登記的面板時失敗
     const auto panelId = screenshotPanelId(services.ui.panels(), options.screenshotPage, params);
@@ -193,6 +205,11 @@ int runGui(const GuiOptions& options, core::CoreServices& services, core::Module
 
     bool demoQueue = false;
 #ifdef AURALIS_DEV_UI
+    // &mini=1：截圖用的假登記，播放列出現迷你播放器按鈕（AC-24-1；LYR 的迷你播放器做好前驗畫面用）
+    if (params.contains(QStringLiteral("mini"))) {
+        services.windowMode.setAlternateWindow(
+            QUrl(QStringLiteral("qrc:/qt/qml/Auralis/Ui/dev/DevUiPage.qml")));
+    }
     demoQueue = page == QLatin1String("shell") && params.contains(QStringLiteral("queue"));
     if (demoQueue) {
         // &output=open：截圖前打開輸出面板（S-14）

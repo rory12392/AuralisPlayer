@@ -92,7 +92,9 @@ Item {
             verify(album.activeFocus)
             artist.forceActiveFocus()
             keyClick(Qt.Key_Return)
-            compare(Navigator.currentPage, "library/artists")
+            // 音樂庫頁的藝人分頁（T-202，和 LIB 的「前往藝人」一致，側欄「音樂庫」會亮）
+            compare(Navigator.currentPage, "library")
+            compare(Navigator.params.tab, "artists")
             compare(Navigator.params.artist, "測試藝人")
 
             // 換到不在音樂庫專輯裡的曲目：兩個都不能點（先回到專輯頁，才看得出點了沒開藝人頁）

@@ -11,7 +11,9 @@
 #include "lrclib.h"
 #include "lyrics_loader.h"
 #include "lyrics_view.h"
+#include "mini_player_settings.h"
 #include "modules/core_services.h"
+#include "quick_visualizer_probe.h"
 #include "shell/core_bindings.h"
 #include "shell/output_controller.h"
 #include "shell/player_controller.h"
@@ -201,6 +203,28 @@ private:
     int m_count = 0;
 };
 
+/// 迷你播放器（T-165）：把核心真的視窗模式登記成迷你播放器並切過去（代替模組 start() 與
+/// 主視窗的 Ctrl+M），讀模組設定給 QML 比對。
+class MiniProbe : public QObject {
+    Q_OBJECT
+
+public:
+    MiniProbe(core::WindowModeImpl& mode, MemorySettings& settings)
+        : m_mode(mode), m_settings(settings) {}
+    /// 登記並切到迷你播放器；回傳是否在替代視窗。
+    Q_INVOKABLE bool enterMini() {
+        m_mode.setAlternateWindow(
+            QUrl(QStringLiteral("qrc:/qt/qml/Auralis/Lyr/MiniPlayerWindow.qml")));
+        m_mode.showAlternate();
+        return m_mode.isAlternate();
+    }
+    Q_INVOKABLE QVariant setting(const QString& key) const { return m_settings.value(key, {}); }
+
+private:
+    core::WindowModeImpl& m_mode;
+    MemorySettings& m_settings;
+};
+
 } // namespace
 
 class Setup : public QObject {
@@ -273,6 +297,20 @@ public slots:
         ui::OutputController::setInstance(m_output.get());
         engine->rootContext()->setContextProperty(QStringLiteral("fakePlayback"), &m_fake);
         engine->rootContext()->setContextProperty(QStringLiteral("lyricsProbe"), m_probe.get());
+        // 迷你播放器（T-165）：設定與 Lyrics 共用同一份模組設定（鍵 mini/…）
+        m_mini = std::make_unique<mod::lyr::MiniPlayerSettings>(&m_settings);
+        mod::lyr::MiniPlayerSettings::setInstance(m_mini.get());
+        m_miniProbe = std::make_unique<MiniProbe>(m_services->windowMode, m_settings);
+        engine->rootContext()->setContextProperty(QStringLiteral("miniProbe"), m_miniProbe.get());
+        // 全螢幕視覺化（T-164）：單例 Visualizer 讀假的輸出監看，
+        // 設定同一份模組設定（鍵 visualizer）
+        m_visualizer.reset();
+        m_monitor = test::QuickMonitor();
+        m_visualizer = std::make_unique<mod::lyr::VisualizerView>(m_monitor, m_fake, &m_settings);
+        mod::lyr::VisualizerView::setInstance(m_visualizer.get());
+        m_visualizerProbe = std::make_unique<test::VisualizerProbe>(m_monitor, m_fake, m_settings);
+        engine->rootContext()->setContextProperty(QStringLiteral("visualizerProbe"),
+                                                  m_visualizerProbe.get());
         // 面板截圖（主程式的 --screenshot 還不能切到歌詞頁籤）存在測試暫存，收尾時挑進證據
         engine->rootContext()->setContextProperty(QStringLiteral("shotDir"), root);
     }
@@ -295,6 +333,11 @@ private:
     std::unique_ptr<ui::QueueModel> m_queue;
     std::unique_ptr<ui::PlayerController> m_player;
     std::unique_ptr<ui::OutputController> m_output;
+    std::unique_ptr<mod::lyr::MiniPlayerSettings> m_mini;
+    std::unique_ptr<MiniProbe> m_miniProbe;
+    test::QuickMonitor m_monitor;
+    std::unique_ptr<mod::lyr::VisualizerView> m_visualizer;
+    std::unique_ptr<test::VisualizerProbe> m_visualizerProbe;
 };
 
 QUICK_TEST_MAIN_WITH_SETUP(lyr_panels, Setup)

@@ -1,4 +1,4 @@
-// 資料庫升級：有資料的舊版資料庫逐版升級（v1.0 → 2、v2 → 3）、升級中途失敗時還原、
+// 資料庫升級：有資料的舊版資料庫逐版升級（v1.0 → 2、v2 → 3、v3 → 4）、升級中途失敗時還原、
 // 另一個程式正在升級時等它做完。共通規則（空資料庫、每個舊版本、備份份數）在 test_migrations.cpp。
 #include "migration_test_helpers.h"
 
@@ -285,4 +285,87 @@ TEST_CASE("AC-21-3：v2 升到 3 中途失敗時還原 v2 備份，eq_presets �
     db.reset();
     CHECK(tableContents(path) == before);
     CHECK(migrateDatabase(path).value() == latest);
+}
+
+namespace {
+
+/// v3（v1.2、v1.3）的資料庫：v2 的資料升到 3，再放一組等化器預設組。
+QString buildV3Database(const QString& path) {
+    const auto all = builtinMigrations();
+    REQUIRE(all.size() >= 4);
+    buildV2Database(path);
+    REQUIRE(migrateDatabase(path, {all[0], all[1], all[2]}).value() == 3);
+    REQUIRE(QFile::remove(path + QStringLiteral(".bak-v2")));
+    auto db = openDb(path);
+    REQUIRE(db->executeScript(QStringLiteral("INSERT INTO eq_presets(name, preamp_db, bands_json, "
+                                             "created_at, updated_at) VALUES ('耳機', -2, '{}', "
+                                             "1, 1);"))
+                .hasValue());
+    return path;
+}
+
+/// 0001–0004（之後再有新的升級腳本時，這裡仍只升到 4）。
+std::vector<Migration> upToV4() {
+    const auto all = builtinMigrations();
+    REQUIRE(all.size() >= 4);
+    return {all.begin(), all.begin() + 4};
+}
+
+} // namespace
+
+TEST_CASE("AC-30-1：v3 資料庫升到 4：建立 play_events 與索引，既有資料不變，留 bak-v3 備份") {
+    QTemporaryDir dir(testRoot() + QStringLiteral("/migrate-XXXXXX"));
+    REQUIRE(dir.isValid());
+    const QString path = buildV3Database(dir.filePath(QStringLiteral("library.db")));
+    const auto before = tableContents(path);
+    const auto presets = allRows(path, QStringLiteral("SELECT * FROM eq_presets"));
+
+    REQUIRE(migrateDatabase(path, upToV4()).value() == 4);
+    auto db = openDb(path);
+    CHECK(scalar(*db, QStringLiteral("PRAGMA user_version")).toInt() == 4);
+    CHECK(tableContents(path) == before);
+    CHECK(allRows(path, QStringLiteral("SELECT * FROM eq_presets")) == presets);
+    QStringList columns;
+    for (const auto& row :
+         allRows(path, QStringLiteral("SELECT name FROM pragma_table_info('play_events')"))) {
+        columns << row.first().toString();
+    }
+    CHECK(columns == QStringList{"id", "path", "path_key", "subsong", "played_at", "listened_ms",
+                                 "duration_ms"});
+    QStringList indexes;
+    for (const auto& row : allRows(path, QStringLiteral("SELECT name FROM pragma_index_list("
+                                                        "'play_events') ORDER BY name"))) {
+        indexes << row.first().toString();
+    }
+    CHECK(indexes == QStringList{"play_events_played_at", "play_events_track"});
+    // 長度不知道時 duration_ms 是 NULL
+    REQUIRE(db->execute(QStringLiteral("INSERT INTO play_events(path, path_key, subsong, "
+                                       "played_at, listened_ms, duration_ms) "
+                                       "VALUES ('D:\\a.flac', 'd:\\a.flac', 0, 5, 240000, NULL)"))
+                .hasValue());
+
+    // 備份是升級前的 v3，沒有 play_events
+    const QString backup = path + QStringLiteral(".bak-v3");
+    REQUIRE(QFile::exists(backup));
+    auto old = openDb(backup);
+    CHECK(scalar(*old, QStringLiteral("PRAGMA user_version")).toInt() == 3);
+    CHECK(scalar(*old, QStringLiteral("SELECT count(*) FROM sqlite_schema WHERE name = "
+                                      "'play_events'"))
+              .toInt() == 0);
+    old.reset();
+    CHECK(tableContents(backup) == before);
+}
+
+TEST_CASE("AC-30-1：v4 資料庫給只認得到 v3 的舊版程式時拒絕開啟，不降級也不備份") {
+    QTemporaryDir dir(testRoot() + QStringLiteral("/migrate-XXXXXX"));
+    REQUIRE(dir.isValid());
+    const QString path = buildV3Database(dir.filePath(QStringLiteral("library.db")));
+    REQUIRE(migrateDatabase(path, upToV4()).value() == 4);
+    const auto all = builtinMigrations();
+    const auto result = migrateDatabase(path, {all[0], all[1], all[2]});
+    REQUIRE_FALSE(result.hasValue());
+    CHECK(result.error().message.contains(QStringLiteral("v4")));
+    auto db = openDb(path);
+    CHECK(scalar(*db, QStringLiteral("PRAGMA user_version")).toInt() == 4);
+    CHECK_FALSE(QFile::exists(path + QStringLiteral(".bak-v4")));
 }

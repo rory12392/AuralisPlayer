@@ -62,15 +62,6 @@ Rectangle {
             id: column
             width: parent.width
 
-            Text {
-                visible: UiRegistry.sidebarPages.length > 0
-                leftPadding: Theme.space3
-                topPadding: Theme.space4
-                bottomPadding: Theme.space2
-                text: qsTr("音樂庫")
-                font: Theme.label
-                color: Theme.inkMuted
-            }
             Repeater {
                 model: UiRegistry.sidebarPages
                 delegate: SidebarItem {
@@ -78,7 +69,9 @@ Rectangle {
                     required property var modelData
                     width: column.width
                     text: pageItem.modelData.title
+                    // 底下的頁（音樂庫的舊分頁 id、專輯詳細頁 library/album）也算選取（S-02 v1.4）
                     current: Navigator.currentPage === pageItem.modelData.id
+                             || Navigator.currentPage.startsWith(pageItem.modelData.id + "/")
                     onClicked: Navigator.open(pageItem.modelData.id)
                 }
             }

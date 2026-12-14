@@ -63,12 +63,20 @@ public:
 
 private:
     Result<AudioFormat> openDriver(const AudioFormat& requested);
-    /// open 時（驅動已 init、還是 PCM 狀態）問一次驅動的能力，記在 m_caps。
-    void readCaps();
-    /// readCaps 的一部分：暫時切原生 DSD，問 DSD64–512 設不設得上，再切回 PCM。
-    void readNativeDsdRates();
-    /// 切原生 DSD 並設 DSD 位元率、確認聲道格式是 DSDInt8MSB1；任一步失敗就切回 PCM 回傳 false。
-    bool tryNativeDsd(quint32 dsdRate, long channels);
+    /// 建立驅動物件並 init，放進 m_driver（open 與重開共用）。
+    Result<bool> initDriver();
+    /// 驅動切不回 PCM 時：重開驅動一次（ASIO 沒有別的重設方法），重開後再切一次 PCM。
+    /// 回傳是否回到 PCM（重開後仍不行時 false，照原本的處理：PCM 協商判定格式不支援）；
+    /// 重開時建立或 init 失敗回傳錯誤。
+    Result<bool> reopenInPcm();
+    /// open 時（驅動已 init、還是 PCM 狀態）問一次驅動的能力，記在 m_caps；錯誤只來自重開驅動。
+    Result<bool> readCaps();
+    /// readCaps 的一部分：暫時切原生 DSD，問 DSD64–512 設不設得上，再切回 PCM；
+    /// 切不回時 DSD 位元率當不知道（清空）。
+    Result<bool> readNativeDsdRates();
+    /// 切原生 DSD 並設 DSD 位元率、確認聲道格式是 DSDInt8MSB1；任一步失敗就切回 PCM 回傳 false
+    /// （錯誤只來自切回時重開驅動）。
+    Result<bool> tryNativeDsd(quint32 dsdRate, long channels);
     /// 半緩衝的靜音：PCM 是 0，原生 DSD 是靜音碼 0x69，DoP 是 0x69 包成的 DoP 封包（AC-04-6）。
     void prepareSilence();
     void releaseDriver() noexcept;

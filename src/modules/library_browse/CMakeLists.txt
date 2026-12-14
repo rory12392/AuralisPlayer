@@ -14,7 +14,7 @@ set(lib_qml_files qml/LibraryFilterBar.qml qml/LibrarySearchBox.qml qml/TracksPa
     qml/AlbumsPage.qml qml/AlbumGrid.qml qml/AlbumList.qml qml/AlbumDetailList.qml
     qml/LibraryTrackList.qml qml/ArtistsPage.qml qml/FoldersPage.qml qml/FolderTreeRow.qml
     qml/AlbumPage.qml qml/LibraryTrackMenuSection.qml qml/ListActions.js
-    qml/TrackColumnsButton.qml qml/TrackColumnCatalog.js)
+    qml/TrackColumnsButton.qml qml/TrackColumnCatalog.js qml/LibraryPage.qml qml/LibraryTabBar.qml)
 foreach(qml_file IN LISTS lib_qml_files)
     get_filename_component(qml_name ${qml_file} NAME)
     set_source_files_properties(${qml_file} PROPERTIES QT_RESOURCE_ALIAS ${qml_name})
@@ -46,6 +46,8 @@ qt_add_qml_module(auralis_mod_library_browse_qml
         folders_model.h
         library_playback.cpp
         library_playback.h
+        library_tabs.cpp
+        library_tabs.h
         search_controller.cpp
         search_controller.h
         search_criteria.cpp

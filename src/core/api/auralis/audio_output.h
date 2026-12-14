@@ -96,6 +96,8 @@ public:
     /// 輸出面板裝置列右側的能力說明（例：「位元完美」「經 Windows 混音，非位元完美」）；
     /// 空字串時不顯示。任何非即時執行緒。
     virtual QString note() const { return {}; }
+    /// 這個輸出路徑來自第三方外掛（輸出面板顯示「（第三方）」，T-177）。任何執行緒。
+    virtual bool thirdParty() const { return false; }
 };
 
 /// 輸出路徑的註冊表：核心先放 WASAPI 獨占與共享，模組在 start() 加自己的（例：ASIO）。

@@ -41,12 +41,15 @@ KEYWORDS = [
     ("文字解碼", ["TextDecoder"]),
     ("主視窗", ["PlatformWindow"]),
     ("生命週期", ["IModule"]),
+    ("輸出監看", ["OutputMonitor"]),
+    ("視窗模式", ["WindowMode"]),
 ]
 # 這些是服務：除了類別存在，ModuleHost 也要有回傳它的入口
 SERVICES = {
     "LibraryQuery", "ModuleDatabase", "ModuleSettings", "PlaybackService", "OutputRegistry",
     "SourceRegistry", "ProcessorChain", "JobRunner", "CoverService", "UiRegistry", "Navigator",
-    "Dialogs", "Notifier", "PlatformWindow", "PluginRegistry",
+    "Dialogs", "Notifier", "PlatformWindow", "PluginRegistry", "OutputMonitor",
+    "WindowMode",
 }
 BACKTICK_RE = re.compile(r"`([A-Z][A-Za-z0-9]*)(?:::[A-Za-z0-9_]+(?:\(\))?)?`")
 

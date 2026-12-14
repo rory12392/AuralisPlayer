@@ -57,6 +57,57 @@ Item {
             Notifier.dismiss(Notifier.current.id)
         }
 
+        // P-117（T-202）：原因很長（6 項）時狀態標籤在按鈕內截斷（省略號），不超出按鈕左緣、不蓋到第二行；
+        // 完整原因照舊在按鈕的可讀名稱，並出現在 ToolTip（「、」分隔，和 reasons 同順序）。深色 1600 寬存一張截圖
+        function test_long_status_tag_stays_in_button() {
+            const originalMode = ThemeController.mode
+            root.width = 1600
+            root.height = 900
+            ThemeController.overrideMode("void")
+            try {
+                const reasons = ["ReplayGain −6.2 dB", "等化器", "升頻 44.1 → 705.6 kHz",
+                                 "音量 85%", "浮點轉成 32 bit 整數", "共享模式"]
+                fakePlayback.setOutput("WASAPI 共享", reasons, "")
+                fakePlayback.setOutputRates(44100, 16, 705600, 32)
+                const button = item("outputButton")
+                const tag = item("outputStatusTag")
+                const format = item("outputFormatText")
+                const full = reasons.join("、")
+                tryCompare(Output, "statusText", full)
+                // 等標籤換上新的（長的）文字、排好版
+                tryVerify(() => tag.text.startsWith("ReplayGain") && tag.width > 100, 5000,
+                          "標籤換上長原因：" + tag.text)
+                const left = tag.mapToItem(button, 0, 0).x
+                verify(left >= button.leftPadding - 0.5, "標籤左緣在按鈕內：" + left)
+                verify(left + tag.width <= button.width - button.rightPadding + 0.5,
+                       "標籤右緣在按鈕內：" + (left + tag.width) + " / " + button.width)
+                verify(tag.text !== full && tag.text.endsWith("…"), "標籤截斷：" + tag.text)
+                // 第二行（取樣率／位元深度）完整、不被標籤蓋到
+                verify(format.implicitWidth <= format.width + 0.5,
+                       "取樣率那行完整：" + format.implicitWidth + " / " + format.width)
+                verify(format.mapToItem(button, 0, 0).x + format.width <= left + 0.5,
+                       "取樣率那行在標籤左邊")
+                verify(button.Accessible.name.indexOf(full) >= 0, "可讀名稱有完整原因")
+                wait(200)
+                grabImage(root).save(testTmpDir + "/t-202-playbar-long-status-void-1600.png")
+                // 截斷時鍵盤焦點（或滑鼠移上去）出現 ToolTip，內容是完整原因
+                const tip = item("outputToolTip")
+                compare(tip.text, full)
+                button.forceActiveFocus(Qt.TabFocusReason)
+                tryCompare(tip, "opened", true)
+                verify(tip.width > 0)
+                // 短的原因不截斷、不出 ToolTip
+                fakePlayback.setOutput("WASAPI 共享", ["共享模式"], "")
+                tryCompare(tag, "text", "共享模式")
+                tryCompare(tip, "visible", false)
+                shell.forceActiveFocus()
+            } finally {
+                ThemeController.overrideMode(originalMode)
+                root.width = 1440
+                root.height = 900
+            }
+        }
+
         function test_keyboard() {
             keyClick(Qt.Key_O, Qt.ControlModifier)
             verify(Output.panelOpen)
@@ -119,6 +170,66 @@ Item {
                           "面板頂端在視窗內：" + scope.mapToItem(shell, 0, 0).y)
                 keyClick(Qt.Key_Escape)
             } finally {
+                root.height = 900
+            }
+        }
+
+        function test_signal_path_long_processing_stays_in_panel_data() {
+            return [
+                {tag: "void-960", mode: "void", w: 960, h: 640},
+                {tag: "paper-960", mode: "paper", w: 960, h: 640},
+                {tag: "void-1600", mode: "void", w: 1600, h: 900},
+                {tag: "paper-1600", mode: "paper", w: 1600, h: 900}
+            ]
+        }
+
+        // 訊號路徑（S-14，T-194，P-115）：最長的說明（等化器＋升頻 705.6 kHz＋音量 85%）時整列不超出面板，
+        // 「送到 DAC」完整在框內，「處理」換行；原因照處理順序。各尺寸與主題各存一張截圖
+        function test_signal_path_long_processing_stays_in_panel(data) {
+            const originalMode = ThemeController.mode
+            root.width = data.w
+            root.height = data.h
+            ThemeController.overrideMode(data.mode)
+            try {
+                fakePlayback.setOutput("WASAPI 獨占",
+                                       ["等化器", "升頻 44.1 → 705.6 kHz", "音量 85%"], "")
+                fakePlayback.setOutputRates(44100, 16, 705600, 32)
+                keyClick(Qt.Key_O, Qt.ControlModifier)
+                const scope = item("outputPanel")
+                tryVerify(() => scope.visible && scope.height > 0)
+                const path = item("signalPath")
+                const dac = item("signalPathDac")
+                const text = item("signalPathProcessingText")
+                compare(Output.processingText, "等化器、升頻 44.1 → 705.6 kHz、音量 85%")
+                compare(Output.formatText, "705.6 kHz / 32 bit")
+                tryVerify(() => path.width > 0 && path.width <= scope.width)
+                const right = dac.mapToItem(scope, 0, 0).x + dac.width
+                verify(right <= scope.width - Theme.space6 + 0.5,
+                       "送到 DAC 在框內：" + right + " / " + scope.width)
+                verify(text.paintedWidth <= text.width + 0.5, "處理的說明沒有超出自己那格")
+                tryVerify(() => scope.mapToItem(shell, 0, 0).y >= 0, 5000, "面板頂端在視窗內")
+                wait(200)
+                grabImage(root).save(testTmpDir + "/t-194-output-panel-" + data.tag + ".png")
+                // 更長的說明（加 ReplayGain 與輸出端的原因）：「處理」換行、面板跟著長高，送到 DAC 仍在框內
+                const shortHeight = scope.height
+                fakePlayback.setOutput("WASAPI 共享",
+                                       ["ReplayGain −6.2 dB", "等化器", "升頻 44.1 → 705.6 kHz",
+                                        "音量 85%", "浮點轉成 32 bit 整數", "共享模式"], "")
+                fakePlayback.setOutputRates(44100, 16, 705600, 32)
+                tryVerify(() => text.lineCount >= 3, 5000, "處理換行：" + text.lineCount)
+                wait(200)
+                grabImage(root).save(testTmpDir + "/t-194-output-panel-" + data.tag + "-long.png")
+                tryVerify(() => scope.height > shortHeight, 5000,
+                          "面板長高：" + shortHeight + " → " + scope.height)
+                verify(dac.mapToItem(scope, 0, 0).x + dac.width <= scope.width - Theme.space6 + 0.5,
+                       "換行時送到 DAC 仍在框內")
+                verify(text.mapToItem(scope, 0, 0).y + text.height <= scope.height,
+                       "處理的最後一行在框內")
+                tryVerify(() => scope.mapToItem(shell, 0, 0).y >= 0, 5000, "長高後面板頂端仍在視窗內")
+                keyClick(Qt.Key_Escape)
+            } finally {
+                ThemeController.overrideMode(originalMode)
+                root.width = 1440
                 root.height = 900
             }
         }

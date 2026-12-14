@@ -28,6 +28,8 @@ struct UpsamplePlugin {
     QString id;
     QString name;
     const AuralisRateConverterApi* api = nullptr;
+    /// 第三方外掛（擇一清單的名稱後接「（第三方）」，T-183）。
+    bool thirdParty = false;
 };
 
 /// registry 裡有取樣率轉換表的 dsp 外掛（依 id 排序）。
@@ -46,7 +48,7 @@ quint32 notHigherTarget(quint32 sourceRate, const QList<quint32>& deviceRates, q
 ///   預設 384000）、DSP/upsample/plugin（作用中的外掛 id，預設官方的 AuralisUpsampler）。
 /// - 開著而且作用中的外掛有載入時，把它包成 PluginRateConverter 交給處理器鏈；任何一項改了
 ///   換一個新的包裝（核心從目前位置重開），關閉時交 nullptr。
-/// - 沒有任何升頻外掛可用：開關停用（原因由畫面依外掛清單寫）。上次選的外掛這次沒載入：
+/// - 沒有任何升頻外掛可用：開關停用（原因依核心的外掛狀態，reasonKind）。上次選的外掛這次沒載入：
 ///   升頻關閉、不自動換，設定值不改（使用者重新勾選時才改用已載入的那一個）。
 /// - 外掛處理時出錯（PlaybackService::rateConverterFailed）：取消勾選、通知列說明。
 /// - 外掛的狀態訊息（statusMessage，例：GPU 不能用改用 CPU）：通知列一般通知，升頻照常（AC-29-3）。
@@ -62,7 +64,11 @@ class UpsampleController : public QObject {
     Q_PROPERTY(bool available READ available NOTIFY changed)
     /// 不可用時要查原因的外掛 id（上次選的；沒選過時是官方的）。
     Q_PROPERTY(QString reasonPluginId READ reasonPluginId NOTIFY changed)
-    /// 「升頻外掛」SegmentedControl 的 model：[{ text }]（外掛名稱）；兩個以上時畫面才顯示。
+    /// 不可用的原因（依核心的外掛狀態，T-183）："disabled"、"version"、"initFailed"、
+    /// "suspectedCrash"、"fileChanged"、"damaged"；可用時空字串。
+    Q_PROPERTY(QString reasonKind READ reasonKind NOTIFY changed)
+    /// 「升頻外掛」SegmentedControl 的 model：[{ text }]（外掛名稱，第三方的後接「（第三方）」）；
+    /// 兩個以上時畫面才顯示。
     Q_PROPERTY(QVariantList pluginOptions READ pluginOptions NOTIFY changed)
     /// 作用中的外掛在 pluginOptions 的位置；上次選的沒載入時 -1。
     Q_PROPERTY(int pluginIndex READ pluginIndex NOTIFY changed)
@@ -81,16 +87,19 @@ public:
     /// 官方升頻外掛的 id。
     static constexpr const char* kOfficialId = "AuralisUpsampler";
 
-    /// notifier、navigator 是出錯時的通知列與它的「音訊處理設定」動作（測試可以是 nullptr）。
+    /// registry 查不可用的原因（nullptr 時一律當損毀）；notifier、navigator 是出錯時的通知列與
+    /// 它的「音訊處理設定」動作（測試可以是 nullptr）。
     UpsampleController(ModuleSettings& settings, PlaybackService& playback,
                        ProcessorChain& processors, QList<UpsamplePlugin> plugins,
-                       Notifier* notifier, Navigator* navigator, QObject* parent = nullptr);
+                       const PluginRegistry* registry, Notifier* notifier, Navigator* navigator,
+                       QObject* parent = nullptr);
     ~UpsampleController() override;
 
     bool enabled() const { return m_enabled && active() != nullptr; }
     void setEnabled(bool on);
     bool available() const { return !m_plugins.isEmpty(); }
     QString reasonPluginId() const { return m_pluginId; }
+    QString reasonKind() const;
     QVariantList pluginOptions() const;
     int pluginIndex() const;
     QString missingPluginId() const;
@@ -131,6 +140,7 @@ private:
     ModuleSettings& m_settings;
     ProcessorChain& m_processors;
     QList<UpsamplePlugin> m_plugins;
+    const PluginRegistry* m_registry;
     Notifier* m_notifier;
     Navigator* m_navigator;
     bool m_enabled = false;

@@ -28,6 +28,18 @@ QString dsdName(quint32 dsdRate) {
 
 } // namespace
 
+QList<OutputOption> markThirdParty(QList<OutputOption> options,
+                                   const QList<std::shared_ptr<IOutputBackendFactory>>& factories) {
+    for (const auto& factory : factories) {
+        if (factory && factory->thirdParty()) {
+            for (auto& option : options) {
+                option.thirdParty = option.thirdParty || option.backend == factory->name();
+            }
+        }
+    }
+    return options;
+}
+
 OutputController::OutputController(PlaybackService& service, Notifier* notifier, OutputHooks hooks,
                                    QObject* parent)
     : QObject(parent), m_service(service), m_notifier(notifier), m_hooks(std::move(hooks)),
@@ -188,6 +200,10 @@ QVariantList OutputController::devices() const {
     for (int row = 0; row < m_options.size(); ++row) {
         const OutputOption& option = m_options.at(row);
         QString note = option.note;
+        // 第三方輸出外掛沒有回報能力說明時寫「第三方輸出」（S-14）
+        if (option.thirdParty && note.isEmpty()) {
+            note = tr("第三方輸出");
+        }
         QString tone = QStringLiteral("muted");
         if (m_rowErrors.contains(rowKey(option))) {
             note = m_rowErrors.value(rowKey(option));
@@ -199,11 +215,13 @@ QVariantList OutputController::devices() const {
             note = tr("位元完美");
             tone = QStringLiteral("amber");
         }
-        rows.append(QVariantMap{{QStringLiteral("path"), option.backend},
-                                {QStringLiteral("device"), option.deviceName},
-                                {QStringLiteral("note"), note},
-                                {QStringLiteral("noteTone"), tone},
-                                {QStringLiteral("selected"), row == selected}});
+        rows.append(QVariantMap{
+            {QStringLiteral("path"), option.backend},
+            {QStringLiteral("device"),
+             option.thirdParty ? tr("%1（第三方）").arg(option.deviceName) : option.deviceName},
+            {QStringLiteral("note"), note},
+            {QStringLiteral("noteTone"), tone},
+            {QStringLiteral("selected"), row == selected}});
     }
     return rows;
 }

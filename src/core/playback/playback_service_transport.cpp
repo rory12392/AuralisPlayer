@@ -101,6 +101,7 @@ void PlaybackServiceImpl::seek(qint64 positionMs) {
     }
     // 不重開裝置的跳轉；下一首已經寫進緩衝（最後約 0.5 秒）時引擎做不到，改成從該位置重開
     if (m_sourceRate > 0 && m_engine.seek(positionMs * m_sourceRate / 1000)) {
+        emit seeked();
         setPosition(positionMs);
         return;
     }

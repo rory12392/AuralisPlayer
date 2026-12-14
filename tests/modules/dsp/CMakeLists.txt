@@ -12,6 +12,9 @@ add_executable(auralis_dsp_tests
     test_upsample.cpp
     # 升頻外掛的狀態訊息上通知列（T-160）
     test_upsample_status.cpp
+    # 外掛處理器（T-180）：假的 dsp 固定框數處理器是 C 函式表
+    test_plugin_processor.cpp
+    plugin_processor_test_helpers.h
     upsample_test_helpers.h
     dsp_test_helpers.h
     preset_test_helpers.h

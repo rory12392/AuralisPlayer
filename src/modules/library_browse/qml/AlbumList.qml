@@ -18,6 +18,8 @@ Item {
     readonly property alias selection: trackSelection
     /// 狀態列左側的選取說明（頁面的 statusTextLeft）
     readonly property string selectionText: ListActions.statusText(trackSelection.trackCount)
+    /// 捲動區（專輯頁開詳細頁前記下、返回時捲回的位置，T-200）
+    readonly property alias flickable: list
 
     TrackSelection {
         id: trackSelection

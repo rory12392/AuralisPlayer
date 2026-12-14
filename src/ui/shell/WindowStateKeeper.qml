@@ -4,6 +4,7 @@ import QtQuick
 // 不用繫結覆寫使用者在標題列、Win+↑ 這類系統操作做的最大化或還原（原本 visibility 繫結在 ShellState 與
 // Navigator 上，開關面板、切頁都會重算成一般視窗，T-92）。全螢幕進出後回到進入前的最大化或一般視窗；
 // 關閉時 save() 記下最大化狀態，一般視窗時另外記位置與大小。
+// 視窗模式（迷你播放器，WindowMode）也在這裡：建立替代視窗、隱藏與還原主視窗（檔案最後一段）。
 QtObject {
     id: keeper
 
@@ -30,7 +31,15 @@ QtObject {
 
     function save() {
         ShellState.maximized = keeper.maximized
-        if (keeper.target.visibility === Window.Windowed) {
+        if (keeper.hiddenForAlternate) {
+            // 在替代視窗時結束：記主視窗隱藏前的狀態，下次啟動照舊開主視窗
+            if (keeper.hiddenWindowed) {
+                ShellState.windowX = keeper.hiddenGeometry.x
+                ShellState.windowY = keeper.hiddenGeometry.y
+                ShellState.windowWidth = keeper.hiddenGeometry.width
+                ShellState.windowHeight = keeper.hiddenGeometry.height
+            }
+        } else if (keeper.target.visibility === Window.Windowed) {
             ShellState.windowX = keeper.target.x
             ShellState.windowY = keeper.target.y
             ShellState.windowWidth = keeper.target.width
@@ -141,6 +150,114 @@ QtObject {
                 keeper.maximized = true
             else if (visibility === Window.Windowed)
                 keeper.maximized = false
+        }
+    }
+
+    // ---- 視窗模式（迷你播放器，AC-24-1）----
+    // 模組登記的替代視窗由這裡建立（第一次切過去時），切回主視窗時只隱藏、取消登記時銷毀。
+    // 載不到或根物件不是 Window 時回報核心，核心切回主視窗並顯示通知（主視窗一定回得來）
+    property Window alternateWindow: null
+    property string alternateWindowSource: ""
+    // 主視窗隱藏中（在替代視窗）；隱藏前是一般視窗時記下位置與大小，切回與 save() 用
+    property bool hiddenForAlternate: false
+    property bool hiddenWindowed: false
+    property rect hiddenGeometry: Qt.rect(0, 0, 0, 0)
+    // 程式結束中：之後核心切回主視窗（收回模組的登記）時不再把主視窗顯示出來
+    property bool quitting: false
+
+    function createAlternateWindow() {
+        const source = String(WindowMode.source)
+        const component = Qt.createComponent(source)
+        if (component.status !== Component.Ready) {
+            WindowMode.reportFailure(component.errorString())
+            return false
+        }
+        const created = component.createObject(keeper, { transientParent: null })
+        // 只認 Window：根物件要是頂層視窗
+        if (created === null || !(created instanceof Window)) {
+            if (created !== null)
+                created.destroy()
+            WindowMode.reportFailure("根物件不是 Window")
+            return false
+        }
+        keeper.alternateWindow = created
+        keeper.alternateWindowSource = source
+        return true
+    }
+
+    function dropAlternateWindow() {
+        if (keeper.alternateWindow === null)
+            return
+        const old = keeper.alternateWindow
+        keeper.alternateWindow = null
+        keeper.alternateWindowSource = ""
+        old.hide()
+        old.destroy()
+    }
+
+    function showAlternateWindow() {
+        if (keeper.hiddenForAlternate)
+            return
+        if (keeper.alternateWindow !== null && keeper.alternateWindowSource !== String(WindowMode.source))
+            keeper.dropAlternateWindow()
+        if (keeper.alternateWindow === null && !keeper.createAlternateWindow())
+            return
+        const t = keeper.target
+        keeper.hiddenWindowed = t.visibility === Window.Windowed
+        if (keeper.hiddenWindowed)
+            keeper.hiddenGeometry = Qt.rect(t.x, t.y, t.width, t.height)
+        keeper.hiddenForAlternate = true
+        keeper.alternateWindow.show()
+        keeper.alternateWindow.requestActivate()
+        t.visible = false
+    }
+
+    function showMainWindow() {
+        if (!keeper.hiddenForAlternate || keeper.quitting)
+            return
+        keeper.hiddenForAlternate = false
+        const t = keeper.target
+        if (keeper.hiddenWindowed) {
+            t.x = keeper.hiddenGeometry.x
+            t.y = keeper.hiddenGeometry.y
+            t.width = keeper.hiddenGeometry.width
+            t.height = keeper.hiddenGeometry.height
+        }
+        // 先顯示主視窗再隱藏替代視窗，中間不會沒有任何視窗
+        t.visibility = keeper.stateVisibility()
+        t.requestActivate()
+        if (keeper.alternateWindow !== null)
+            keeper.alternateWindow.hide()
+    }
+
+    readonly property Connections windowModeWatcher: Connections {
+        target: WindowMode
+        function onModeChanged() {
+            if (WindowMode.alternate)
+                keeper.showAlternateWindow()
+            else
+                keeper.showMainWindow()
+        }
+        function onAvailableChanged() {
+            if (!WindowMode.available || String(WindowMode.source) !== keeper.alternateWindowSource)
+                keeper.dropAlternateWindow()
+        }
+    }
+
+    // 替代視窗被系統關閉（Alt+F4、工作列「關閉視窗」）：回主視窗。不拒絕關閉，程式結束不會被擋
+    readonly property Connections alternateWatcher: Connections {
+        target: keeper.alternateWindow
+        function onClosing() {
+            WindowMode.showMain()
+        }
+    }
+
+    readonly property Connections quitWatcher: Connections {
+        target: Qt.application
+        function onAboutToQuit() {
+            if (keeper.hiddenForAlternate)
+                keeper.save()
+            keeper.quitting = true
         }
     }
 }

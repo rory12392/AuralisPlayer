@@ -45,8 +45,9 @@ struct RateConversionStatus {
         Off,
         /// 這首經轉換器：sourceRate → outputRate。
         Converting,
-        /// 有轉換器但這首不轉換：裝置與上限允許的最高同族取樣率不高於來源，或裝置能力不明
-        /// （deviceRates 是空的，例：共享模式）。
+        /// 有轉換器但這首不轉換：裝置與上限允許的最高同族取樣率不高於來源（轉換器給的格式不高於
+        /// 來源，或不給格式而裝置沒有更高的同族取樣率），或裝置能力不明（deviceRates 是空的，
+        /// 例：共享模式）。這次播放中以轉換後的格式開不了裝置而退回原取樣率時也是這個狀態。
         NotHigher,
         /// 有轉換器但這首是 DSD（DoP、原生 DSD、DSD 轉 PCM 都不經轉換器，AC-20-5）。
         Dsd,
@@ -54,6 +55,11 @@ struct RateConversionStatus {
         /// 位元率），
         /// 以 DoP 或原生 DSD 送出。
         ToDsd,
+        /// 有轉換器但這首不轉換：轉換器不給輸出格式（outputFormat 回空，例：外掛回 UNSUPPORTED）
+        /// 而裝置有比來源高的同族取樣率，或給了不採用的格式（聲道不同、DSD 排法不對、超過核心
+        /// DSD 速率上限；T-197）。上限取樣率核心不知道：外掛因使用者的上限而不轉換時也是這個
+        /// 狀態，畫面依 deviceRates 與上限再判斷要寫哪一種原因。
+        Unsupported,
     };
     State state = State::Off;
     /// 來源取樣率（Hz）；DSD 是 DSD 取樣率。
@@ -61,7 +67,7 @@ struct RateConversionStatus {
     /// 實際送到裝置的取樣率（Hz；DoP 是 DSD 率 ÷ 16，原生 DSD 是 DSD 取樣率）；
     /// ToDsd 時是轉換器輸出的 DSD 位元率（例：DSD128 是 5644800），不管經 DoP 或原生 DSD。
     quint32 outputRate = 0;
-    /// 決定時用的裝置取樣率（NotHigher 時算「<目標> kHz」用）；Off、Dsd 時是空的。
+    /// 決定時用的裝置取樣率（NotHigher、Unsupported 時算「<目標> kHz」用）；Off、Dsd 時是空的。
     QList<quint32> deviceRates;
 
     friend bool operator==(const RateConversionStatus&, const RateConversionStatus&) = default;

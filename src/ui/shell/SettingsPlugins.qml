@@ -33,7 +33,10 @@ SettingsSection {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             text: qsTr("匯入外掛…")
-            onClicked: importDialog.open()
+            onClicked: {
+                confirmDialog.returnFocus = importButton
+                importDialog.open()
+            }
         }
     }
 
@@ -77,11 +80,13 @@ SettingsSection {
                         elide: Text.ElideRight
                     }
                     Text {
+                        objectName: "pluginType-" + pluginRow.modelData.id
                         width: parent.width
-                        text: pluginRow.modelData.version.length > 0
-                              ? qsTr("%1　%2").arg(pluginRow.modelData.typeText)
-                                              .arg(pluginRow.modelData.version)
-                              : pluginRow.modelData.typeText
+                        text: (pluginRow.modelData.version.length > 0
+                               ? qsTr("%1　%2").arg(pluginRow.modelData.typeText)
+                                               .arg(pluginRow.modelData.version)
+                               : pluginRow.modelData.typeText)
+                              + (pluginRow.modelData.thirdParty ? qsTr("　第三方") : "")
                         font: Theme.monoSmall
                         color: Theme.inkMuted
                     }
@@ -116,6 +121,19 @@ SettingsSection {
                         Accessible.description: pluginRow.modelData.name
                         onToggled: Plugins.setEnabled(pluginRow.modelData.id, checked)
                     }
+                    // 第三方外掛「檔案已變更」：「啟用」換成重新確認（開 S-20 的重新確認版）
+                    Button {
+                        id: reconfirmButton
+                        objectName: "pluginReconfirm-" + pluginRow.modelData.id
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: pluginRow.modelData.canReconfirm ?? false
+                        text: qsTr("重新確認…")
+                        Accessible.description: pluginRow.modelData.name
+                        onClicked: {
+                            confirmDialog.returnFocus = reconfirmButton
+                            Plugins.requestReconfirm(pluginRow.modelData.id)
+                        }
+                    }
                     Button {
                         objectName: "pluginRemove-" + pluginRow.modelData.id
                         anchors.verticalCenter: parent.verticalCenter
@@ -134,6 +152,17 @@ SettingsSection {
                         color: Theme.inkMuted
                     }
                 }
+            }
+
+            // 第三方外掛新狀態的原因（介面版本不相容、自動停用、檔案已變更；S-16 2a）
+            Text {
+                objectName: "pluginReason-" + pluginRow.modelData.id
+                width: pluginRow.width
+                visible: text.length > 0
+                text: pluginRow.modelData.reasonText ?? ""
+                font: Theme.small
+                color: Theme.inkMuted
+                wrapMode: Text.Wrap
             }
 
             // 官方 ASIO 外掛：狀態句、說明、下載頁與商標標示（第 1 條 f 款的標誌位置）
@@ -197,5 +226,19 @@ SettingsSection {
         currentFolder: Plugins.dialogFolder
         nameFilters: [qsTr("AuralisPlayer 外掛 (plugin.json *.dll)")]
         onAccepted: Plugins.importFile(selectedFile)
+    }
+
+    // 第三方外掛的安裝警告（S-20）：匯入選到第三方、或「重新確認…」時由 Plugins 要求開啟
+    ThirdPartyPluginDialog {
+        id: confirmDialog
+        objectName: "thirdPartyPluginDialog"
+        returnFocus: importButton
+    }
+    Connections {
+        target: Plugins
+        function onThirdPartyConfirmRequested(request) {
+            confirmDialog.request = request
+            confirmDialog.open()
+        }
     }
 }

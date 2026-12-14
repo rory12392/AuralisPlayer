@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio/next_track.h"
+#include "audio/output_monitor_impl.h"
 #include "audio/playback_engine_status.h"
 #include "audio/processor_chain_impl.h"
 #include "audio/render_fade.h"
@@ -133,6 +134,8 @@ public:
     /// 正在解碼的這首收不回緩衝重做（經轉換器、DSD 轉 PCM：濾波狀態移不回去），
     /// 處理器的重做要求要由上層從目前位置重開。DSD 直通（不經處理器）與 PCM 為 false。
     bool redoNeedsRestart() const;
+    /// 輸出監看（US-23）：音量之後、寫進環形緩衝的 PCM 副本，給 ModuleHost::outputMonitor()。
+    OutputMonitorImpl& monitor() noexcept { return m_monitor; }
 
 private:
     /// 解碼執行緒一次處理的樣本框數。
@@ -357,6 +360,8 @@ private:
     std::atomic<bool> m_decodeDone{false};
     std::atomic<qint64> m_renderedFrames{0};
     std::atomic<qint64> m_underruns{0};
+    /// 讀取的結尾是 m_renderedFrames（和播放位置同一個來源），所以宣告在它之後。
+    OutputMonitorImpl m_monitor{m_renderedFrames};
     /// 這段輸出串流開始的時間（沒有在送時為空）與當時的欠載計數（logStreamClosed() 用）。
     std::optional<std::chrono::steady_clock::time_point> m_streamStart;
     qint64 m_streamUnderruns = 0;

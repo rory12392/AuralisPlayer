@@ -9,6 +9,7 @@
 #include <auralis_plugin/output.h>
 
 #include <QString>
+#include <QStringList>
 #include <QtGlobal>
 
 #include <functional>
@@ -24,11 +25,23 @@ namespace auralis::mod::out {
 /// 這個輸出路徑能不能收原生 DSD（有任何一個能收時，DSD 輸出方式的「原生 DSD」才可選）。
 bool pluginNativeDsd(const AuralisOutputPluginApi& api);
 
+/// 第三方外掛的身分（T-179）：thirdParty 為真時，工廠的 thirdParty() 回真、name() 用 name
+/// （模組依 thirdPartyPathName 定好、不和別的輸出路徑同名）；官方外掛（預設值）的名稱照外掛工廠表。
+struct PluginOrigin {
+    bool thirdParty = false;
+    QString name;
+};
+
+/// 第三方輸出路徑的名稱（T-179）：用外掛自己的名稱（plugin.json 的 name，空的時用 id）；
+/// 和 taken 裡任何一個（不分大小寫）相同時改成「名稱（id）」，不蓋掉核心或官方的路徑。
+QString thirdPartyPathName(const QString& name, const QString& id, const QStringList& taken);
+
 /// 呼叫外掛的 createFactory 並包成核心的工廠，模組交給 OutputRegistry::add。
 /// window：主視窗 HWND（給驅動 init）；notice：原生 DSD 不能用而改送 DoP 時的提示
-/// （任何執行緒呼叫，模組自己轉回 UI 執行緒）。外掛回傳錯誤碼時回傳 Error（只停用這個外掛）。
+/// （任何執行緒呼叫，模組自己轉回 UI 執行緒）。外掛回傳錯誤碼、或必要的函式表欄位是 NULL 時
+/// 回傳 Error（只停用這個外掛）。
 Result<std::shared_ptr<IOutputBackendFactory>>
 createPluginFactory(const AuralisOutputPluginApi& api, quintptr window,
-                    std::function<void(const QString&)> notice);
+                    std::function<void(const QString&)> notice, PluginOrigin origin = {});
 
 } // namespace auralis::mod::out

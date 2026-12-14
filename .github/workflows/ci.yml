@@ -52,6 +52,18 @@ jobs:
 
       - uses: ilammy/msvc-dev-cmd@v1.13.0
 
+      # 外掛作者照 sdk/ 的文件就建得出來：只用 sdk/（不用主程式、Qt、vcpkg）單獨建範例外掛（T-182）
+      - name: 單獨建置範例外掛（sdk/examples/gain）
+        shell: pwsh
+        run: |
+          # 不走 vcpkg 的 toolchain（作者的環境沒有它）
+          Remove-Item Env:CMAKE_TOOLCHAIN_FILE -ErrorAction SilentlyContinue
+          cmake -S sdk/examples/gain -B build/sdk-example -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/sdk-example
+          if (-not (Test-Path build/sdk-example/ExampleGain/ExampleGain.dll) -or -not (Test-Path build/sdk-example/ExampleGain/plugin.json)) {
+            throw "範例外掛的資料夾不完整"
+          }
+
       - name: 設定與建置（Release，發佈版不帶開發版的資料夾保護）
         shell: pwsh
         run: |
@@ -66,6 +78,7 @@ jobs:
       - name: 測試
         shell: pwsh
         # 效能測試（標籤 perf）要本機的 4 萬首測試音樂庫，只在發佈前的本機驗證跑
+        # 範例外掛的載入測試（標籤 sdk，T-182）在這裡一起跑：-LE perf 只排除 perf
         # 共用跑者上以實際時間為門檻的測試（跳轉、音量延遲、UI 執行緒間隔）偶爾超時：失敗的測試最多重跑兩次，
         # 三次都失敗才算紅燈（日誌照樣看得到第一次的失敗）
         run: ctest --preset windows-release --output-on-failure --timeout 300 -LE perf --repeat until-pass:3

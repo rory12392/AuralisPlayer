@@ -20,6 +20,11 @@ add_executable(auralis_lyr_tests
     test_lrclib_rate_limit.cpp
     # 全螢幕底色（T-69）：主色壓暗、背景取色、快速切歌
     test_backdrop.cpp
+    # 迷你播放器（T-165）：置頂與位置的設定、位置不在螢幕內時的修正
+    test_mini_player.cpp
+    # 視覺化的分析（T-163）：頻譜、波形、狀態與同步，用假的輸出監看
+    test_visualizer.cpp
+    test_visualizer_perf.cpp
     ${PROJECT_SOURCE_DIR}/tests/ui/fake_playback_service.h
     ${PROJECT_SOURCE_DIR}/tests/core/library/library_fixtures.cpp
     ${PROJECT_SOURCE_DIR}/tests/core/audio/signal_writer.cpp
@@ -52,6 +57,8 @@ catch_discover_tests(auralis_lyr_tests
 find_package(Qt6 REQUIRED COMPONENTS QuickTest)
 add_executable(auralis_lyr_quick_tests
     lyr_quick_test_main.cpp
+    # 全螢幕視覺化（T-164）：假的輸出監看與探針
+    quick_visualizer_probe.h
     ${PROJECT_SOURCE_DIR}/tests/ui/fake_playback_service.h
     ../../utf8.manifest
 )

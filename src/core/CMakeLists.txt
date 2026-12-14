@@ -21,6 +21,7 @@ add_library(auralis_core STATIC
     api/auralis/module_settings.h
     api/auralis/navigator.h
     api/auralis/notifier.h
+    api/auralis/output_monitor.h
     api/auralis/platform_window.h
     api/auralis/playback_service.h
     api/auralis/plugin_entry.h
@@ -30,6 +31,7 @@ add_library(auralis_core STATIC
     api/auralis/text_decoder.h
     api/auralis/track_drag_payload.h
     api/auralis/ui_registry.h
+    api/auralis/window_mode.h
     audio/capture_backend.cpp
     audio/capture_backend.h
     audio/ffmpeg_source.cpp
@@ -37,6 +39,8 @@ add_library(auralis_core STATIC
     audio/ffmpeg_source_decode.cpp
     audio/ffmpeg_source_impl.h
     audio/next_track.h
+    audio/output_monitor_impl.cpp
+    audio/output_monitor_impl.h
     audio/output_registry_impl.cpp
     audio/output_registry_impl.h
     audio/playback_engine.cpp
@@ -126,7 +130,11 @@ add_library(auralis_core STATIC
     platform/folder_watcher.cpp
     platform/folder_watcher.h
     platform/hresult_error.cpp
+    platform/remove_tree.cpp
+    platform/remove_tree.h
     playback/playback_queue.cpp
+    plugins/plugin_crash_guard.cpp
+    plugins/plugin_crash_guard.h
     plugins/plugin_loader.cpp
     plugins/plugin_loader.h
     plugins/plugin_manager.cpp
@@ -136,7 +144,11 @@ add_library(auralis_core STATIC
     plugins/plugin_manifest.cpp
     plugins/plugin_manifest.h
     plugins/plugin_registry_impl.h
+    plugins/plugin_trust.cpp
+    plugins/plugin_trust.h
     playback/playback_queue.h
+    playback/play_history.cpp
+    playback/play_history.h
     playback/playback_service_impl.cpp
     playback/playback_service_impl.h
     playback/playback_service_output.cpp
@@ -159,6 +171,8 @@ add_library(auralis_core STATIC
     ui/dialogs_impl.h
     ui/ui_registry_impl.cpp
     ui/ui_registry_impl.h
+    ui/window_mode_impl.cpp
+    ui/window_mode_impl.h
 )
 # 主視窗的 QML 模組（src/ui）以 QML_FOREIGN 註冊核心的介面服務，需要這裡的型別資訊
 qt_extract_metatypes(auralis_core)
@@ -175,6 +189,8 @@ target_link_libraries(auralis_core PUBLIC auralis::plugin_sdk)
 # TagLib（LGPL 2.1／MPL 1.1 二選一，DLL 隨程式發佈）：只有核心的掃描讀標籤
 find_package(TagLib CONFIG REQUIRED)
 target_link_libraries(auralis_core PRIVATE TagLib::tag)
+# 刪資料夾時相對於上一層的 handle 開檔（NtCreateFile，T-188）
+target_link_libraries(auralis_core PRIVATE ntdll)
 # uchardet（MPL 1.1／GPL 2／LGPL 2.1 三選一，DLL 隨程式發佈）：TextDecoder 偵測 .cue 等文字檔的編碼
 find_package(uchardet CONFIG REQUIRED)
 target_link_libraries(auralis_core PRIVATE uchardet::libuchardet)

@@ -3,6 +3,7 @@
 #include "settings/ui_scale_controller.h"
 #include "ui/dialogs_impl.h"
 #include "ui/ui_registry_impl.h"
+#include "ui/window_mode_impl.h"
 
 #include <QObject>
 #include <QtQml/qqmlregistration.h>
@@ -28,6 +29,7 @@ core::UiRegistryImpl* registry();
 core::NavigatorImpl* navigator();
 core::DialogsImpl* dialogs();
 core::NotifierImpl* notifier();
+core::WindowModeImpl* windowMode();
 JobsController* jobs();
 } // namespace detail
 
@@ -67,6 +69,16 @@ struct NotifierForeign {
     QML_SINGLETON
 public:
     static core::NotifierImpl* create(QQmlEngine*, QJSEngine*);
+};
+
+/// 視窗模式（迷你播放器，US-24）：播放列的切換按鈕、Ctrl+M、WindowStateKeeper 建立替代視窗。
+struct WindowModeForeign {
+    Q_GADGET
+    QML_FOREIGN(auralis::core::WindowModeImpl)
+    QML_NAMED_ELEMENT(WindowMode)
+    QML_SINGLETON
+public:
+    static core::WindowModeImpl* create(QQmlEngine*, QJSEngine*);
 };
 
 /// 設定頁的介面縮放（AC-19-4）：主程式在建立 QML 引擎前用 UiScaleController::setInstance 放好實例。

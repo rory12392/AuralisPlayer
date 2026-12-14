@@ -123,6 +123,16 @@ Item {
                 font: Theme.monoSmall
                 color: Player.volumeAvailable ? Theme.inkMuted : Theme.inkFaint
             }
+            // 迷你播放器（S-02、AC-24-1）：音量右邊，只有模組登記了替代視窗才出現；
+            // 全螢幕中播放列不顯示，核心的 showAlternate 也不作用
+            IconButton {
+                objectName: "miniPlayerButton"
+                anchors.verticalCenter: parent.verticalCenter
+                visible: WindowMode.available
+                iconName: "mini-player"
+                text: qsTr("迷你播放器（Ctrl+M）")
+                onClicked: WindowMode.showAlternate()
+            }
         }
 
         // 停用的滑桿收不到滑鼠事件，hover 由外層偵測

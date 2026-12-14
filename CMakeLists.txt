@@ -20,7 +20,7 @@ set(AURALIS_PRIVATE_PLUGINS_DIR "" CACHE PATH "研究用外掛的資料夾（rep
 include(cmake/AuralisPrivatePlugins.cmake)
 auralis_check_private_plugins_allowed()
 
-project(AuralisPlayer VERSION 1.3.0 DESCRIPTION "Windows 桌面音樂播放器" LANGUAGES CXX)
+project(AuralisPlayer VERSION 1.4.0 DESCRIPTION "Windows 桌面音樂播放器" LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -29,6 +29,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(AURALIS_DEV_BUILD "開發版：沒有設定 AURALIS_DATA_DIR 時拒絕啟動，保護使用者的真實資料" ON)
 option(AURALIS_BUILD_TESTS "建置測試" ON)
 option(AURALIS_DEV_UI "元件展示頁 dev/ui（只在開發建置；發佈建置要 OFF）" OFF)
+option(AURALIS_BUILD_SDK_EXAMPLES "建置 sdk/examples/ 的範例外掛（不進打包、不是官方外掛；載入測試要它）" ON)
 
 if(MSVC)
     add_compile_options(/W4 /WX /permissive- /utf-8 /Zc:__cplusplus)
@@ -65,6 +66,10 @@ auralis_add_modules()
 add_subdirectory(src/plugins)
 
 add_subdirectory(src/app)
+# 外掛 SDK 的範例（T-182）：只用 sdk/include/，沒有 install()，不加進官方雜湊清單
+if(AURALIS_BUILD_SDK_EXAMPLES)
+    add_subdirectory(sdk/examples/gain)
+endif()
 
 if(AURALIS_BUILD_TESTS)
     enable_testing()

@@ -41,6 +41,8 @@ add_executable(auralis_lib_tests
     test_track_selection.cpp
     # 曲目清單的欄位與欄寬設定（T-90）
     test_track_columns.cpp
+    # 音樂庫分頁（T-200）
+    test_library_tabs.cpp
     lib_memory_library.h
     ${PROJECT_SOURCE_DIR}/tests/ui/fake_playback_service.h
     ${auralis_lib_test_support}
@@ -88,6 +90,8 @@ add_executable(auralis_lib_perf_tests
     test_search_perf.cpp
     # 專輯牆在 UI 執行緒的負擔（AC-10-2，T-22；ctest --preset windows-release -L perf -R AC-10-2）
     test_albums_perf.cpp
+    # 開始跑測試時綁到效能核心（Catch2 listener，T-199）
+    ${PROJECT_SOURCE_DIR}/tests/support/perf_affinity.cpp
     ${PROJECT_SOURCE_DIR}/tests/ui/fake_playback_service.h
     ${auralis_lib_test_support}
 )

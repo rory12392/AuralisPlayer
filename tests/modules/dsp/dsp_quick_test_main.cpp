@@ -14,6 +14,8 @@
 #include "library/migrator.h"
 #include "library/module_database_impl.h"
 #include "modules/core_services.h"
+#include "plugin_processor_controller.h"
+#include "plugin_processor_test_helpers.h"
 #include "plugin_rate_converter.h"
 #include "settings/module_settings_impl.h"
 #include "shell/core_bindings.h"
@@ -106,14 +108,14 @@ class UpProbe : public QObject {
 public:
     UpProbe(mod::dsp::UpsampleController& up, ModuleSettings& settings,
             ui::PluginsController& pluginsUi, QList<core::PluginStatus>& statuses,
-            test::FakePlaybackService& playback, test::dsp::FakeProcessorChain& chain,
-            test::dsp::FakeNotifier& notifier)
+            test::dsp::FakePluginRegistry& registry, test::FakePlaybackService& playback,
+            test::dsp::FakeProcessorChain& chain, test::dsp::FakeNotifier& notifier)
         : m_up(up), m_settings(settings), m_pluginsUi(pluginsUi), m_statuses(statuses),
-          m_playback(playback), m_chain(chain), m_notifier(notifier) {}
+          m_registry(registry), m_playback(playback), m_chain(chain), m_notifier(notifier) {}
 
-    /// loaded：這次載入的升頻外掛（"official"、"research"）；officialState：官方外掛在外掛清單的
-    /// 狀態（"enabled"、"disabled"、"version"、"file"，空字串＝清單裡沒有）；plugin
-    /// 空字串＝沒選過。
+    /// loaded：這次載入的升頻外掛（"official"、"research"、"third"＝第三方）；officialState：
+    /// 官方外掛在核心的狀態（"enabled"、"disabled"、"version"、"file"、"initFailed"、
+    /// "suspectedCrash"、"fileChanged"，空字串＝不認得，T-183）；plugin 空字串＝沒選過。
     Q_INVOKABLE void restart(const QStringList& loaded, const QString& officialState, bool enabled,
                              const QString& plugin) {
         m_settings.setValue(QStringLiteral("upsample/enabled"), enabled);
@@ -124,9 +126,11 @@ public:
             m_settings.setValue(QStringLiteral("upsample/plugin"), plugin);
         }
         m_statuses.clear();
+        m_registry.states.clear();
         QList<mod::dsp::UpsamplePlugin> plugins;
         if (!officialState.isEmpty()) {
             m_statuses.append(status(test::dsp::officialPlugin(), officialState));
+            m_registry.states[test::dsp::officialPlugin().id] = coreState(officialState);
         }
         if (loaded.contains(QStringLiteral("official"))) {
             plugins.append(test::dsp::officialPlugin());
@@ -135,19 +139,23 @@ public:
             plugins.append(test::dsp::researchPlugin());
             m_statuses.append(status(test::dsp::researchPlugin(), QStringLiteral("enabled")));
         }
+        if (loaded.contains(QStringLiteral("third"))) {
+            plugins.append(test::dsp::thirdPartyPlugin());
+        }
         emit m_pluginsUi.changed();
         m_up.restart(plugins);
         m_playback.stop();
         emit m_playback.rateConversionChanged({});
     }
-    /// state：0 Off、1 Converting、2 NotHigher、3 Dsd（暫停中，裝置支援 44.1–768 kHz）。
+    /// state：0 Off、1 Converting、2 NotHigher、3 Dsd、4 ToDsd、5 Unsupported（暫停中，裝置支援
+    /// 44.1–768 kHz）。
     Q_INVOKABLE void convert(int state, int source, int output) {
         m_playback.resetPaused(1, 0);
         RateConversionStatus status;
         status.state = static_cast<RateConversionStatus::State>(state);
         status.sourceRate = static_cast<quint32>(source);
         status.outputRate = static_cast<quint32>(output);
-        if (state == 1 || state == 2) {
+        if (state == 1 || state == 2 || state == 5) {
             status.deviceRates = {44100,  48000,  88200,  96000,  176400,
                                   192000, 352800, 384000, 705600, 768000};
         }
@@ -186,13 +194,67 @@ private:
                                                       : State::Enabled;
         return s;
     }
+    static PluginState coreState(const QString& state) {
+        return state == QLatin1String("disabled")         ? PluginState::UserDisabled
+               : state == QLatin1String("version")        ? PluginState::VersionMismatch
+               : state == QLatin1String("file")           ? PluginState::Broken
+               : state == QLatin1String("initFailed")     ? PluginState::InitFailed
+               : state == QLatin1String("suspectedCrash") ? PluginState::SuspectedCrash
+               : state == QLatin1String("fileChanged")    ? PluginState::FileChanged
+                                                          : PluginState::Enabled;
+    }
 
     mod::dsp::UpsampleController& m_up;
     ModuleSettings& m_settings;
     ui::PluginsController& m_pluginsUi;
     QList<core::PluginStatus>& m_statuses;
+    test::dsp::FakePluginRegistry& m_registry;
     test::FakePlaybackService& m_playback;
     test::dsp::FakeProcessorChain& m_chain;
+    test::dsp::FakeNotifier& m_notifier;
+};
+
+/// 外掛處理器的畫面測試（T-180）：模擬下一次啟動載入了幾個第三方處理器外掛、外掛出錯。
+class PpProbe : public QObject {
+    Q_OBJECT
+
+public:
+    PpProbe(mod::dsp::PluginProcessorController& controller, ModuleSettings& settings,
+            test::dsp::FakeNotifier& notifier)
+        : m_controller(controller), m_settings(settings), m_notifier(notifier) {}
+
+    /// count 個假外掛（0–2；名稱「範例增益」「另一個增益」），開關都從關著開始。
+    Q_INVOKABLE void restart(int count) {
+        QList<mod::dsp::ProcessorPlugin> plugins;
+        const QStringList ids{QStringLiteral("ExampleGain"), QStringLiteral("OtherGain")};
+        const QStringList names{QStringLiteral("範例增益"), QStringLiteral("另一個增益")};
+        for (int i = 0; i < count && i < ids.size(); ++i) {
+            m_settings.remove(mod::dsp::pluginProcessorEnabledKey(ids[i]));
+            plugins.append(test::dsp::gainPlugin(ids[i], names[i]));
+        }
+        m_controller.restart(plugins);
+    }
+    /// 第 index 個外掛在解碼執行緒回錯，UI 執行緒接著看到。
+    Q_INVOKABLE void fail(int index) {
+        if (auto shared = m_controller.shared(index)) {
+            shared->markFailed(AURALIS_ERR_FAILED);
+        }
+        m_controller.checkFailures();
+    }
+    Q_INVOKABLE bool enabledSetting(int index) const {
+        const auto rows = m_controller.rows();
+        return index < rows.size() &&
+               m_settings
+                   .value(mod::dsp::pluginProcessorEnabledKey(
+                              rows[index].toMap()[QStringLiteral("id")].toString()),
+                          false)
+                   .toBool();
+    }
+    Q_INVOKABLE QString lastNotice() const { return m_notifier.lastText; }
+
+private:
+    mod::dsp::PluginProcessorController& m_controller;
+    ModuleSettings& m_settings;
     test::dsp::FakeNotifier& m_notifier;
 };
 
@@ -213,6 +275,8 @@ public slots:
         }
         QDir().mkpath(root);
         // 每個檔案從空的預設組表與預設設定開始
+        m_ppProbe.reset();
+        m_pluginProcessors.reset();
         m_upProbe.reset();
         m_upsample.reset();
         m_pluginsUi.reset();
@@ -271,16 +335,23 @@ public slots:
         ui::PluginsController::setInstance(m_pluginsUi.get());
         m_chain.current.reset();
         m_upsample = std::make_unique<mod::dsp::UpsampleController>(
-            *m_settings, m_fake, m_chain, QList<mod::dsp::UpsamplePlugin>{}, &m_notifier,
-            &m_services->navigator);
+            *m_settings, m_fake, m_chain, QList<mod::dsp::UpsamplePlugin>{}, &m_registry,
+            &m_notifier, &m_services->navigator);
         mod::dsp::UpsampleController::setInstance(m_upsample.get());
-        m_upProbe = std::make_unique<UpProbe>(*m_upsample, *m_settings, *m_pluginsUi,
-                                              m_pluginStatuses, m_fake, m_chain, m_notifier);
+        m_upProbe =
+            std::make_unique<UpProbe>(*m_upsample, *m_settings, *m_pluginsUi, m_pluginStatuses,
+                                      m_registry, m_fake, m_chain, m_notifier);
         m_upProbe->restart({QStringLiteral("official")}, QStringLiteral("enabled"), false, {});
+        // 外掛處理器（T-180）：一開始是發佈版的樣子（沒有第三方處理器，整段不顯示）
+        m_pluginProcessors = std::make_unique<mod::dsp::PluginProcessorController>(
+            *m_settings, m_fake, m_ppChain, QList<mod::dsp::ProcessorPlugin>{}, &m_notifier);
+        mod::dsp::PluginProcessorController::setInstance(m_pluginProcessors.get());
+        m_ppProbe = std::make_unique<PpProbe>(*m_pluginProcessors, *m_settings, m_notifier);
         m_fake.stop();
 
         engine->rootContext()->setContextProperty(QStringLiteral("eqProbe"), m_probe.get());
         engine->rootContext()->setContextProperty(QStringLiteral("upProbe"), m_upProbe.get());
+        engine->rootContext()->setContextProperty(QStringLiteral("ppProbe"), m_ppProbe.get());
         // 平坦、可能削波、有略過的頻段的截圖存在測試暫存，收尾時挑進證據
         engine->rootContext()->setContextProperty(QStringLiteral("shotDir"), root);
         engine->rootContext()->setContextProperty(QStringLiteral("fixtureDir"),
@@ -302,9 +373,13 @@ private:
     test::dsp::FakeProcessorChain m_chain;
     test::dsp::FakeNotifier m_notifier;
     QList<core::PluginStatus> m_pluginStatuses;
+    test::dsp::FakePluginRegistry m_registry;
     std::unique_ptr<ui::PluginsController> m_pluginsUi;
     std::unique_ptr<mod::dsp::UpsampleController> m_upsample;
     std::unique_ptr<UpProbe> m_upProbe;
+    test::dsp::RecordingProcessorChain m_ppChain;
+    std::unique_ptr<mod::dsp::PluginProcessorController> m_pluginProcessors;
+    std::unique_ptr<PpProbe> m_ppProbe;
 };
 
 QUICK_TEST_MAIN_WITH_SETUP(dsp_screens, Setup)

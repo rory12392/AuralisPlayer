@@ -9,10 +9,8 @@ import "UpsampleReason.js" as UpsampleReason
 Column {
     id: block
 
-    /// 外掛不可用時的原因種類（"disabled"、"version"、"damaged"；可用時空字串）
-    readonly property string reasonKind: Upsample.available
-                                         ? "" : UpsampleReason.kind(Plugins.rows,
-                                                                    Upsample.reasonPluginId)
+    /// 外掛不可用時的原因種類（依核心的外掛狀態，見 Upsample.reasonKind；可用時空字串）
+    readonly property string reasonKind: Upsample.reasonKind
 
     objectName: "upsampleBlock"
     spacing: Theme.space3
@@ -61,7 +59,13 @@ Column {
                   ? qsTr("升頻外掛已停用，可以在「外掛」分區啟用。")
                   : block.reasonKind === "version"
                     ? qsTr("升頻外掛版本不符，請重新安裝主程式。")
-                    : qsTr("升頻外掛檔案不符或損毀。")
+                    : block.reasonKind === "initFailed"
+                      ? qsTr("升頻外掛初始化失敗，已停用。")
+                      : block.reasonKind === "suspectedCrash"
+                        ? qsTr("升頻外掛疑似造成當掉，已停用。")
+                        : block.reasonKind === "fileChanged"
+                          ? qsTr("升頻外掛檔案已變更，未載入。")
+                          : qsTr("升頻外掛檔案不符或損毀。")
             font: Theme.small
             color: block.reasonKind === "disabled" ? Theme.inkMuted : Theme.signal
             wrapMode: Text.Wrap

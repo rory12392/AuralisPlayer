@@ -19,6 +19,7 @@
 #include "shell/queue_model.h"
 #include "shell/shell_state.h"
 #include "theme/theme_controller.h"
+#include "window_mode_probe.h"
 
 #include <QDir>
 #include <QFile>
@@ -169,8 +170,12 @@ public:
         const QUrl page = QUrl::fromLocalFile(QStringLiteral(QUICK_TEST_SOURCE_DIR) +
                                               QStringLiteral("/LibraryPageFixture.qml"));
         registry->addPage({QStringLiteral("library/album"), QStringLiteral("專輯"), page, 0});
-        registry->addSidebarPage(
-            {QStringLiteral("library/artists"), QStringLiteral("藝人"), page, 20});
+        // 照 LIB（T-200）：側欄只有一頁 library「音樂庫」，舊的分頁 id 是別名頁
+        registry->addSidebarPage({QStringLiteral("library"), QStringLiteral("音樂庫"), page, 10});
+        for (const char* tab : {"albums", "artists", "folders", "tracks"}) {
+            registry->addPage({QStringLiteral("library/") + QLatin1String(tab),
+                               QStringLiteral("音樂庫"), page, 0});
+        }
     }
     /// 測試中途才登記的介面（模組晚啟動、或只在某些測試有的模組）：kind 是 panel、fullscreen、
     /// nowPlaying；file 是 qrc: 網址或這個資料夾裡的檔名。
@@ -320,7 +325,10 @@ public slots:
         engine->rootContext()->setContextProperty(QStringLiteral("jobsProbe"), &m_jobsProbe);
         m_frameProbe.theme = m_theme.get();
         engine->rootContext()->setContextProperty(QStringLiteral("frameProbe"), &m_frameProbe);
-        m_plugins.install(engine, &m_services->dialogs); // 外掛分區（tst_plugins，T-104）
+        m_plugins.install(engine, &m_services->dialogs, &m_services->notifier); // tst_plugins
+        m_windowModeProbe.mode = &m_services->windowMode; // 迷你播放器的切換（tst_window_mode）
+        engine->rootContext()->setContextProperty(QStringLiteral("windowModeProbe"),
+                                                  &m_windowModeProbe);
     }
 
 private:
@@ -341,6 +349,7 @@ private:
     JobsProbe m_jobsProbe;
     FrameProbe m_frameProbe;
     auralis::test::PluginsProbe m_plugins;
+    auralis::test::WindowModeProbe m_windowModeProbe;
 };
 
 QUICK_TEST_MAIN_WITH_SETUP(ui_components, Setup)

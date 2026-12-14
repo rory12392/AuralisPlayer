@@ -15,7 +15,8 @@ qt_add_library(auralis_mod_dsp_qml STATIC)
 # 模組自己的單例（照 lyrics）
 set(dsp_qml_files qml/DspSettingsSection.qml qml/DspPanelSection.qml qml/EqPresetRow.qml
     qml/EqBandTable.qml qml/EqBandRow.qml qml/EqFormat.js qml/EqImportBlock.qml
-    qml/UpsampleBlock.qml qml/UpsamplePanelRow.qml qml/UpsampleReason.js)
+    qml/UpsampleBlock.qml qml/UpsamplePanelRow.qml qml/UpsampleReason.js
+    qml/PluginProcessorBlock.qml)
 foreach(qml_file IN LISTS dsp_qml_files)
     get_filename_component(qml_name ${qml_file} NAME)
     set_source_files_properties(${qml_file} PROPERTIES QT_RESOURCE_ALIAS ${qml_name})
@@ -44,6 +45,10 @@ qt_add_qml_module(auralis_mod_dsp_qml
         equalizer_controller.cpp
         equalizer_controller.h
         equalizer_controller_edit.cpp
+        plugin_processor.cpp
+        plugin_processor.h
+        plugin_processor_controller.cpp
+        plugin_processor_controller.h
         plugin_rate_converter.cpp
         plugin_rate_converter.h
         upsample_controller.cpp

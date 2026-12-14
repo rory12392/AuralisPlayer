@@ -1,5 +1,6 @@
 #pragma once
 
+#include <auralis/audio_output.h>
 #include <auralis/notifier.h>
 #include <auralis/playback_service.h>
 #include <auralis/result.h>
@@ -12,6 +13,7 @@
 #include <QtQml/qqmlregistration.h>
 
 #include <functional>
+#include <memory>
 
 class QQmlEngine;
 class QJSEngine;
@@ -26,7 +28,13 @@ struct OutputOption {
     QString deviceName;
     /// 輸出路徑的能力說明（例：位元完美）；只在列舉時填。
     QString note;
+    /// 輸出路徑來自第三方外掛（裝置名後面接「（第三方）」，S-14；T-178）；只在列舉時填。
+    bool thirdParty = false;
 };
+
+/// 依工廠的 thirdParty() 標出第三方輸出外掛的列（以輸出路徑名稱對應工廠；任何執行緒）。
+QList<OutputOption> markThirdParty(QList<OutputOption> options,
+                                   const QList<std::shared_ptr<IOutputBackendFactory>>& factories);
 
 /// 輸出面板接到核心的方式：主程式接 OutputRegistry 與 PlaybackServiceImpl，測試換成假的。
 struct OutputHooks {
