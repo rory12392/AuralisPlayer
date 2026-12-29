@@ -111,13 +111,14 @@ TEST_CASE("AC-25-2：確認後資料夾任一檔案改動、新增或刪除時�
     CHECK(registry.loaded(PluginType::Output).isEmpty());
 }
 
-TEST_CASE("AC-25-2：. 開頭的檔案與資料夾不在確認範圍，改了照樣載入") {
+TEST_CASE("AC-25-2：. 開頭的資料夾不在確認範圍，改了照樣載入") {
     PluginFixture fixture(QStringLiteral("trust-dot"));
     const QString id = QStringLiteral("third-dot");
     const QString folder = installThirdParty(fixture, id, QStringLiteral("ok"));
     REQUIRE(fixture.trust(id));
-    writeFile(folder + QStringLiteral("/.settings"), "使用者設定");
+    // . 開頭的檔案（不在資料夾裡的）從 T-207 起算在確認範圍內，見 test_plugin_confirm.cpp
     QDir().mkpath(folder + QStringLiteral("/.cache"));
+    writeFile(folder + QStringLiteral("/.cache/.settings"), "使用者設定");
     writeFile(folder + QStringLiteral("/.cache/a.bin"), "x");
     PluginRegistryImpl registry;
     CHECK(loadOne(fixture, id, registry).state == PluginStatus::State::Enabled);

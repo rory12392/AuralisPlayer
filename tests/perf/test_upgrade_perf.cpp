@@ -63,6 +63,7 @@ TEST_CASE("AC-10-5：v1.0 資料庫升級（SQL）在 1 秒內，補值時間另
         REQUIRE(scanLibrary(*db, roots, {}).added > 0);
         REQUIRE(db->executeScript(QStringLiteral("DROP TABLE play_events;"
                                                  "DROP TABLE eq_presets;"
+                                                 "DROP TABLE waveform_cache;"
                                                  "DROP INDEX tracks_added_at;"
                                                  "ALTER TABLE tracks DROP COLUMN meta_backfill;"
                                                  "ALTER TABLE tracks DROP COLUMN added_at;"

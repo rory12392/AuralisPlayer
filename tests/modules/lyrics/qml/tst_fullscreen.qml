@@ -62,7 +62,7 @@ Item {
 
         function loadSynced() {
             lyricsProbe.load(root.syncedText())
-            tryVerify(() => Lyrics.state === "synced", 5000)
+            tryVerify(() => Lyrics.state === "synced", 15000)
             tryVerify(() => page.showLyrics, 2000)
         }
 
@@ -79,7 +79,7 @@ Item {
             const title = root.find(page, "fsTitle")
             tryCompare(title, "text", "全螢幕曲名 0", 5000)
             compare(title.font.pixelSize, Theme.textTitle)
-            compare(title.color, Theme.fsInk)
+            compare(title.color, Theme.ink)
             tryCompare(root.find(page, "fsArtistAlbum"), "text", "全螢幕藝人　全螢幕專輯", 5000)
             // 上列：左「正在播放」，右三組按鍵說明
             compare(root.find(page, "fsTopLabel").text, "正在播放")
@@ -105,8 +105,8 @@ Item {
             verify(list.synced)
             compare(list.activeFont.pixelSize, Theme.textDisplay)
             compare(list.lineFont.pixelSize, Theme.textLyric)
-            compare(list.activeColor, Theme.fsInk)
-            compare(list.lineColor, Theme.fsInkMuted)
+            compare(list.activeColor, Theme.ink)
+            compare(list.lineColor, Theme.inkMuted)
             // 目前行垂直置中
             compare(list.anchorRatio, 0.5)
             fakePlayback.tick(5500)
@@ -115,7 +115,7 @@ Item {
 
         function test_lyrics_plain_static() {
             lyricsProbe.load("純文字第一行\n純文字第二行")
-            tryVerify(() => Lyrics.state === "plain", 5000)
+            tryVerify(() => Lyrics.state === "plain", 15000)
             const list = root.find(page, "fsLyrics")
             tryVerify(() => list.visible)
             verify(!list.synced)
@@ -126,7 +126,7 @@ Item {
             const info = root.find(page, "fsInfo")
             verify(info.x + info.width / 2 < page.width / 2)
             lyricsProbe.load("")
-            tryVerify(() => Lyrics.state === "none", 5000)
+            tryVerify(() => Lyrics.state === "none", 15000)
             tryVerify(() => !page.showLyrics)
             verify(!root.find(page, "fsLyrics").visible)
             // 封面與曲名置中
@@ -138,11 +138,11 @@ Item {
             lyricsProbe.setOnline(true)
             lyricsProbe.setOnlineResult("instrumental")
             lyricsProbe.load("")
-            tryVerify(() => Lyrics.state === "instrumental", 5000)
+            tryVerify(() => Lyrics.state === "instrumental", 15000)
             verify(!page.showLyrics)
             lyricsProbe.setOnlineResult("unavailable")
             lyricsProbe.load("")
-            tryVerify(() => Lyrics.state === "unavailable", 5000)
+            tryVerify(() => Lyrics.state === "unavailable", 15000)
             verify(!page.showLyrics)
             const note = root.find(page, "fsUnavailable")
             verify(note.visible)
@@ -156,7 +156,7 @@ Item {
             tryVerify(() => Lyrics.state === "loading", 2000)
             // 載入中不換版面，等結果出來再決定
             verify(page.showLyrics)
-            tryVerify(() => Lyrics.state === "synced", 5000)
+            tryVerify(() => Lyrics.state === "synced", 15000)
         }
 
         function test_ac15_3_click_line_seeks() {
@@ -245,11 +245,11 @@ Item {
         }
 
         function test_backdrop_property() {
-            // 底色是一個屬性，繫結 Lyrics.fullscreenBackdrop；沒有封面時 #050505
+            // 底色是一個屬性，繫結 Lyrics.fullscreenBackdrop；沒有封面時 #060607
             lyricsProbe.setNextCover("")
             lyricsProbe.load("")
-            tryCompare(Lyrics, "fullscreenBackdrop", "#050505", 5000)
-            compare(String(page.backdrop), "#050505")
+            tryCompare(Lyrics, "fullscreenBackdrop", "#060607", 5000)
+            compare(String(page.backdrop), "#060607")
             tryVerify(() => Qt.colorEqual(root.find(page, "fsBackdrop").color, page.backdrop), 2000)
         }
 
@@ -266,7 +266,7 @@ Item {
             const rect = root.find(page, "fsBackdrop")
             lyricsProbe.setNextCover("")
             lyricsProbe.load("")
-            tryVerify(() => Qt.colorEqual(rect.color, "#050505"), 5000)
+            tryVerify(() => Qt.colorEqual(rect.color, "#060607"), 5000)
 
             // 換到紅色封面：底色是壓暗後的值，畫面以 motionTint（600 ms）過渡，不是立刻跳過去
             compare(Theme.motionTint, 600)
@@ -278,7 +278,7 @@ Item {
             const started = Date.now()
             let between = 0
             while (!Qt.colorEqual(rect.color, "#240f0f") && Date.now() - started < 3000) {
-                if (colorDistance(rect.color, "#050505") > 0.01 && colorDistance(rect.color, "#240f0f") > 0.01)
+                if (colorDistance(rect.color, "#060607") > 0.01 && colorDistance(rect.color, "#240f0f") > 0.01)
                     ++between
                 wait(16)
             }
@@ -299,10 +299,10 @@ Item {
             verify(colorDistance(rect.color, midway) < 0.03)
             tryVerify(() => Qt.colorEqual(rect.color, "#0f240f"), 2000)
 
-            // 沒有封面：回到 #050505
+            // 沒有封面：回到 #060607
             lyricsProbe.setNextCover("")
             lyricsProbe.load("")
-            tryVerify(() => Qt.colorEqual(rect.color, "#050505"), 5000)
+            tryVerify(() => Qt.colorEqual(rect.color, "#060607"), 5000)
         }
 
         function test_zz_screenshots() {

@@ -46,6 +46,9 @@ public:
 
 signals:
     void changed();
+    /// 播放列的「正在播放面板」按鈕按下（QML 發出，不存狀態）：由主視窗殼切換，
+    /// 不在音樂分頁時殼會先切回音樂再展開。
+    void panelToggleRequested();
 
 private:
     QString m_settingsPath;

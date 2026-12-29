@@ -5,7 +5,7 @@ import Auralis.Ui
 import Auralis.Lib
 
 // 篩選列（畫面規格 S-03「篩選列」，S-07 共用）：標籤「篩選」、Chip「格式」「取樣率」「年份」「藝人」，
-// 已套用時 Chip 顯示值；可疊加、和搜尋同時生效（AC-09-3）。選項是 LibrarySearch 的 *Options
+// 有搜尋字時最前面多一個「搜尋 <字>」；已套用時 Chip 顯示值；可疊加、和搜尋同時生效（AC-09-3）。選項是 LibrarySearch 的 *Options
 // （整個音樂庫出現過的值）。右側等寬的 countText 由頁面給（「<n> 首符合」，專輯頁給「<n> 張專輯」）。
 Rectangle {
     id: bar
@@ -46,7 +46,26 @@ Rectangle {
             color: Theme.inkMuted
         }
 
+        // 目前的搜尋字（指令面板的「顯示全部結果」帶進來的，S-07）：按下、叉號或 Delete 都是清除
         Chip {
+            id: searchChip
+            objectName: "filterSearch"
+            anchors.verticalCenter: parent.verticalCenter
+            visible: applied
+            label: qsTr("搜尋")
+            // 太長時截斷，後面的篩選才看得到
+            value: LibrarySearch.text.length > 24 ? LibrarySearch.text.slice(0, 24) + "…" : LibrarySearch.text
+            onClicked: cleared()
+            onCleared: {
+                // 清掉後這個 Chip 就不見了，鍵盤焦點先移到下一個
+                if (activeFocus)
+                    formatChip.forceActiveFocus(Qt.TabFocusReason)
+                LibrarySearch.text = ""
+            }
+        }
+
+        Chip {
+            id: formatChip
             objectName: "filterFormat"
             anchors.verticalCenter: parent.verticalCenter
             label: qsTr("格式")
@@ -56,7 +75,11 @@ Rectangle {
             onCleared: LibrarySearch.format = ""
             menu: Menu {
                 id: formatMenu
+                // 四個選單的項目都是第一次打開才建：每次切頁都會重建篩選列，藝人可能有幾百位（T-244）
+                onAboutToShow: formatItems.active = true
                 Instantiator {
+                    id: formatItems
+                    active: false
                     model: LibrarySearch.formatOptions
                     delegate: MenuItem {
                         required property string modelData
@@ -78,7 +101,10 @@ Rectangle {
             onCleared: LibrarySearch.sampleRate = 0
             menu: Menu {
                 id: rateMenu
+                onAboutToShow: rateItems.active = true
                 Instantiator {
+                    id: rateItems
+                    active: false
                     model: LibrarySearch.sampleRateOptions
                     delegate: MenuItem {
                         required property var modelData
@@ -100,7 +126,10 @@ Rectangle {
             onCleared: LibrarySearch.year = 0
             menu: Menu {
                 id: yearMenu
+                onAboutToShow: yearItems.active = true
                 Instantiator {
+                    id: yearItems
+                    active: false
                     model: LibrarySearch.yearOptions
                     delegate: MenuItem {
                         required property var modelData
@@ -122,7 +151,10 @@ Rectangle {
             onCleared: LibrarySearch.artist = ""
             menu: Menu {
                 id: artistMenu
+                onAboutToShow: artistItems.active = true
                 Instantiator {
+                    id: artistItems
+                    active: false
                     model: LibrarySearch.artistOptions
                     delegate: MenuItem {
                         required property string modelData

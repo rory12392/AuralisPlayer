@@ -61,8 +61,9 @@ struct Child {
 
 /// 相對於 parent 開 name（空字串＝再開一次 parent 本身）：名稱只在 parent 這個資料夾裡找，
 /// 不經過任何路徑字串；name 是連結時開的是連結本身（FILE_OPEN_REPARSE_POINT）。
+/// disposition、options 是 NtCreateFile 的（要建新的時候用），預設只開已存在的。
 Handle openRelative(HANDLE parent, const std::wstring& name, ACCESS_MASK access, ULONG share,
-                    NTSTATUS& status) {
+                    NTSTATUS& status, ULONG disposition = FILE_OPEN, ULONG options = 0) {
     UNICODE_STRING unicode{};
     unicode.Buffer = const_cast<PWSTR>(name.c_str());
     unicode.Length = static_cast<USHORT>(name.size() * sizeof(wchar_t));
@@ -71,10 +72,11 @@ Handle openRelative(HANDLE parent, const std::wstring& name, ACCESS_MASK access,
     InitializeObjectAttributes(&attributes, &unicode, OBJ_CASE_INSENSITIVE, parent, nullptr);
     IO_STATUS_BLOCK io{};
     HANDLE handle = nullptr;
-    status = NtCreateFile(
-        &handle, access | SYNCHRONIZE, &attributes, &io, nullptr, 0, share, FILE_OPEN,
-        FILE_OPEN_REPARSE_POINT | FILE_OPEN_FOR_BACKUP_INTENT | FILE_SYNCHRONOUS_IO_NONALERT,
-        nullptr, 0);
+    status = NtCreateFile(&handle, access | SYNCHRONIZE, &attributes, &io, nullptr, 0, share,
+                          disposition,
+                          options | FILE_OPEN_REPARSE_POINT | FILE_OPEN_FOR_BACKUP_INTENT |
+                              FILE_SYNCHRONOUS_IO_NONALERT,
+                          nullptr, 0);
     return Handle(status >= 0 ? handle : INVALID_HANDLE_VALUE);
 }
 
@@ -179,8 +181,10 @@ QStringList relativeParts(const QString& base, const QString& path) {
 }
 
 /// 開 base（照一般路徑），再沿 parts 逐層相對開到最後一層的上一層，handle 放進 chain
-/// （chain.back() 就是最後一層的上一層）。中間層是重新解析點時 Refused，不存在時 Missing。
-Walk openParent(const QString& base, const QStringList& parts, std::vector<Handle>& chain) {
+/// （chain.back() 就是最後一層的上一層）。中間層是重新解析點時 Refused，不存在時 Missing
+/// （create 時直接建成資料夾；base 本身一定要已經存在）。
+Walk openParent(const QString& base, const QStringList& parts, std::vector<Handle>& chain,
+                bool create = false) {
     const QString root =
         QDir::toNativeSeparators(QDir::cleanPath(QFileInfo(base).absoluteFilePath()));
     Handle first(CreateFileW(root.toStdWString().c_str(), FILE_READ_ATTRIBUTES,
@@ -196,7 +200,8 @@ Walk openParent(const QString& base, const QStringList& parts, std::vector<Handl
         NTSTATUS status = 0;
         Handle next =
             openRelative(chain.back().get(), parts[i].toStdWString(), FILE_READ_ATTRIBUTES,
-                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, status);
+                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, status,
+                         create ? FILE_OPEN_IF : FILE_OPEN, create ? FILE_DIRECTORY_FILE : 0);
         if (!next.valid()) {
             return notFound(status) ? Walk::Missing : Walk::Refused;
         }
@@ -224,6 +229,47 @@ bool removeTreeNoFollow(const QString& base, const QString& path) {
         return walk == Walk::Missing;
     }
     return removeEntry(chain.back().get(), parts.last().toStdWString(), 0);
+}
+
+qint64 copyFileNoFollow(const QString& base, const QString& source, const QString& to,
+                        qint64 maxBytes) {
+    const QStringList parts = relativeParts(base, to);
+    if (parts.isEmpty()) {
+        return -1;
+    }
+    // 先開來源（只讀、不讓別人寫）：打不開時什麼都不建
+    const Handle from(CreateFileW(QDir::toNativeSeparators(source).toStdWString().c_str(),
+                                  GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                  FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
+    std::vector<Handle> chain;
+    if (!from.valid() || openParent(base, parts, chain, true) != Walk::Ok) {
+        return -1;
+    }
+    // FILE_CREATE：名稱已存在（檔案、資料夾、連結）時失敗，不覆寫也不寫進連結的另一邊
+    NTSTATUS status = 0;
+    const Handle target =
+        openRelative(chain.back().get(), parts.last().toStdWString(), FILE_WRITE_DATA | DELETE, 0,
+                     status, FILE_CREATE, FILE_NON_DIRECTORY_FILE);
+    if (!target.valid()) {
+        return -1;
+    }
+    std::vector<char> buffer(64 * 1024);
+    qint64 total = 0;
+    for (;;) {
+        DWORD read = 0;
+        DWORD written = 0;
+        const bool ok = ReadFile(from.get(), buffer.data(), static_cast<DWORD>(buffer.size()),
+                                 &read, nullptr) != FALSE;
+        if (ok && read == 0) {
+            return total;
+        }
+        total += read;
+        if (!ok || total > maxBytes ||
+            !WriteFile(target.get(), buffer.data(), read, &written, nullptr) || written != read) {
+            deleteByHandle(target.get());
+            return -1;
+        }
+    }
 }
 
 bool moveNoFollow(const QString& base, const QString& from, const QString& to) {

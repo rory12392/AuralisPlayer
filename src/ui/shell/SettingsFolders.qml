@@ -59,14 +59,14 @@ SettingsSection {
             Rectangle {
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
                 height: Theme.hairline
-                color: Theme.line
+                color: Theme.lineFaint
             }
         }
     }
     Text {
         visible: !Library.hasFolders
         text: qsTr("還沒有音樂資料夾。加入後會在背景建立音樂庫。")
-        font: Theme.body
+        font: Theme.bodyMedium
         color: Theme.inkMuted
     }
 
@@ -88,6 +88,7 @@ SettingsSection {
 
     // 掃描中：進度（已掃描數／總數）；掃描期間其他設定照常可用
     Column {
+        objectName: "settingsScanProgress"
         visible: Library.scanning
         width: section.width
         spacing: Theme.space2

@@ -20,6 +20,11 @@ bool FakeAudioClient::lost() const {
 
 HRESULT FakeAudioClient::Initialize(AUDCLNT_SHAREMODE mode, DWORD flags, REFERENCE_TIME duration,
                                     REFERENCE_TIME period, const WAVEFORMATEX* format, LPCGUID) {
+    m_device->record(QStringLiteral("Initialize 模式=%1 旗標=%2 長度=%3 週期=%4")
+                         .arg(static_cast<int>(mode))
+                         .arg(static_cast<uint>(flags), 0, 16)
+                         .arg(duration)
+                         .arg(period));
     if (lost()) {
         return AUDCLNT_E_DEVICE_INVALIDATED;
     }
@@ -48,6 +53,15 @@ HRESULT FakeAudioClient::Initialize(AUDCLNT_SHAREMODE mode, DWORD flags, REFEREN
             m_bufferFrames = m_device->alignedFrames;
             return AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED;
         }
+        if (m_device->periodResult) {
+            const HRESULT result = m_device->periodResult(period);
+            if (result == AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED) {
+                m_bufferFrames = m_device->alignedFrames;
+            }
+            if (FAILED(result)) {
+                return result;
+            }
+        }
         m_bufferFrames = static_cast<UINT32>((rate * period + 5000000) / 10000000);
     } else {
         m_bufferFrames =
@@ -60,6 +74,7 @@ HRESULT FakeAudioClient::Initialize(AUDCLNT_SHAREMODE mode, DWORD flags, REFEREN
 }
 
 HRESULT FakeAudioClient::GetBufferSize(UINT32* frames) {
+    m_device->record(QStringLiteral("GetBufferSize"));
     if (m_bufferFrames == 0) {
         return AUDCLNT_E_NOT_INITIALIZED;
     }
@@ -82,6 +97,7 @@ HRESULT FakeAudioClient::GetCurrentPadding(UINT32* padding) {
 
 HRESULT FakeAudioClient::IsFormatSupported(AUDCLNT_SHAREMODE mode, const WAVEFORMATEX* format,
                                            WAVEFORMATEX** closest) {
+    m_device->record(QStringLiteral("IsFormatSupported"));
     if (closest != nullptr) {
         *closest = nullptr;
     }
@@ -103,6 +119,8 @@ HRESULT FakeAudioClient::GetMixFormat(WAVEFORMATEX** format) {
 
 HRESULT FakeAudioClient::GetDevicePeriod(REFERENCE_TIME* defaultPeriod,
                                          REFERENCE_TIME* minimumPeriod) {
+    m_device->record(minimumPeriod == nullptr ? QStringLiteral("GetDevicePeriod（只問預設）")
+                                              : QStringLiteral("GetDevicePeriod（預設與最小）"));
     if (lost()) {
         return AUDCLNT_E_DEVICE_INVALIDATED;
     }
@@ -110,12 +128,13 @@ HRESULT FakeAudioClient::GetDevicePeriod(REFERENCE_TIME* defaultPeriod,
         *defaultPeriod = 100000; // 10 毫秒
     }
     if (minimumPeriod != nullptr) {
-        *minimumPeriod = 30000;
+        *minimumPeriod = m_device->minimumPeriod;
     }
     return S_OK;
 }
 
 HRESULT FakeAudioClient::Start() {
+    m_device->record(QStringLiteral("Start"));
     if (!m_initialized || m_event == nullptr) {
         return AUDCLNT_E_NOT_INITIALIZED;
     }
@@ -142,6 +161,7 @@ HRESULT FakeAudioClient::Stop() {
 }
 
 HRESULT FakeAudioClient::SetEventHandle(HANDLE event) {
+    m_device->record(QStringLiteral("SetEventHandle"));
     if (!m_initialized) {
         return AUDCLNT_E_NOT_INITIALIZED;
     }
@@ -150,6 +170,7 @@ HRESULT FakeAudioClient::SetEventHandle(HANDLE event) {
 }
 
 HRESULT FakeAudioClient::GetService(REFIID riid, void** out) {
+    m_device->record(QStringLiteral("GetService"));
     if (riid == __uuidof(IAudioRenderClient)) {
         *out = static_cast<IAudioRenderClient*>(this);
         return S_OK;
@@ -198,6 +219,7 @@ Result<Microsoft::WRL::ComPtr<IAudioClient>> FakeEndpoints::activate(const QStri
         std::lock_guard lock(m_device->mutex);
         ++m_device->activations;
     }
+    m_device->record(QStringLiteral("activate"));
     m_clients.push_back(std::make_unique<FakeAudioClient>(m_device));
     return Microsoft::WRL::ComPtr<IAudioClient>(static_cast<IAudioClient*>(m_clients.back().get()));
 }

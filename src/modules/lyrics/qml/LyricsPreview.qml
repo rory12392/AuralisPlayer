@@ -31,7 +31,7 @@ Item {
             visible: preview.synced
             width: parent.width
             text: preview.lineAt(preview.line - 1)
-            font: Theme.body
+            font: Theme.bodyMedium
             color: Theme.inkMuted
             elide: Text.ElideRight
         }
@@ -43,7 +43,7 @@ Item {
                 : Lyrics.state === "instrumental" ? qsTr("純音樂")
                 : Lyrics.state === "unavailable" ? qsTr("線上歌詞暫時無法取得")
                 : Lyrics.state === "loading" ? "" : qsTr("沒有歌詞")
-            font: Theme.body
+            font: preview.synced ? Theme.body : Theme.bodyMedium
             color: preview.synced ? Theme.ink : Theme.inkMuted
             elide: Text.ElideRight
         }
@@ -52,7 +52,7 @@ Item {
             visible: preview.synced
             width: parent.width
             text: preview.lineAt(preview.line + 1)
-            font: Theme.body
+            font: Theme.bodyMedium
             color: Theme.inkMuted
             elide: Text.ElideRight
         }

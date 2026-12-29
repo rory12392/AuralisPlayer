@@ -1,5 +1,6 @@
 #include "plugins/plugin_loader.h"
 #include "plugins/plugin_manager_keys.h"
+#include "plugins/plugin_trust.h"
 
 #include <auralis_plugin/dsp.h>
 #include <auralis_plugin/output.h>
@@ -63,10 +64,12 @@ QString checkTable(const Table* table, std::size_t minSize, const char* what) {
     return {};
 }
 
-/// 從已開的檔案算 SHA-256。
-bool hashHandle(HANDLE file, QByteArray& out) {
+/// 從已開的檔案算 SHA-256；bytes 是讀到的位元組數。讀到超過 maxBytes 就停下來回 false
+/// （這時 bytes 大於 maxBytes）。
+bool hashHandle(HANDLE file, qint64 maxBytes, QByteArray& out, qint64& bytes) {
     QCryptographicHash hash(QCryptographicHash::Sha256);
     std::array<char, 64 * 1024> buffer{};
+    bytes = 0;
     for (;;) {
         DWORD read = 0;
         if (!ReadFile(file, buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr)) {
@@ -74,6 +77,10 @@ bool hashHandle(HANDLE file, QByteArray& out) {
         }
         if (read == 0) {
             break;
+        }
+        bytes += read;
+        if (bytes > maxBytes) {
+            return false;
         }
         hash.addData(QByteArrayView(buffer.data(), static_cast<qsizetype>(read)));
     }
@@ -103,7 +110,7 @@ QString lastErrorText(DWORD error) {
 
 } // namespace
 
-Result<QByteArray> sha256OfFile(const QString& path) {
+Result<QByteArray> sha256OfFile(const QString& path, qint64 maxBytes, qint64* bytesRead) {
     const HANDLE file = openLocked(path);
     if (file == INVALID_HANDLE_VALUE) {
         return Error{QStringLiteral("讀不到 %1：%2")
@@ -111,11 +118,17 @@ Result<QByteArray> sha256OfFile(const QString& path) {
                      0, QStringLiteral("sha256OfFile")};
     }
     QByteArray hash;
-    const bool ok = hashHandle(file, hash);
+    qint64 bytes = 0;
+    const bool ok = hashHandle(file, maxBytes, hash, bytes);
     CloseHandle(file);
+    if (bytesRead != nullptr) {
+        *bytesRead = bytes;
+    }
     if (!ok) {
-        return Error{QStringLiteral("讀不到 %1").arg(QFileInfo(path).fileName()), 0,
-                     QStringLiteral("sha256OfFile")};
+        return Error{(bytes > maxBytes ? QStringLiteral("%1 超過外掛的大小上限")
+                                       : QStringLiteral("讀不到 %1"))
+                         .arg(QFileInfo(path).fileName()),
+                     0, QStringLiteral("sha256OfFile")};
     }
     return hash;
 }
@@ -130,9 +143,18 @@ PluginLoadResult loadPluginDll(const QString& dllPath, const QByteArray& expecte
         return result;
     }
     QByteArray actual;
-    if (!hashHandle(file, actual)) {
+    qint64 bytes = 0;
+    LARGE_INTEGER size{};
+    // 先看大小：超過上限的不必等它算完（在 UI 執行緒），讀的時候也不超過
+    const bool sized = GetFileSizeEx(file, &size) != FALSE;
+    const bool tooBig = sized && size.QuadPart > kMaxPluginFileBytes;
+    if (!sized || tooBig || !hashHandle(file, kMaxPluginFileBytes, actual, bytes)) {
         CloseHandle(file);
-        result.reason = QStringLiteral("讀不到外掛的 DLL");
+        result.reason = tooBig || bytes > kMaxPluginFileBytes
+                            ? QStringLiteral("外掛的 DLL %1 超過 %2 MiB，不能載入")
+                                  .arg(QFileInfo(absolute).fileName())
+                                  .arg(kMaxPluginFileBytes / (1024 * 1024))
+                            : QStringLiteral("讀不到外掛的 DLL");
         return result;
     }
     if (expectedSha256.isEmpty() || actual.compare(expectedSha256, Qt::CaseInsensitive) != 0) {

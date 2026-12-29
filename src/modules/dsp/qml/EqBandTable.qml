@@ -46,18 +46,21 @@ Column {
 
         Repeater {
             model: [
-                { text: qsTr("頻段"), width: table.numberWidth },
-                { text: qsTr("啟用"), width: table.enabledWidth },
-                { text: qsTr("類型"), width: table.typeWidth },
-                { text: qsTr("頻率"), width: table.freqWidth },
-                { text: qsTr("增益"), width: table.gainWidth + table.columnGap + table.readoutWidth },
-                { text: qsTr("Q"), width: table.qWidth },
-                { text: "", width: table.skipWidth }
+                { name: "Number", text: qsTr("頻段"), width: table.numberWidth },
+                { name: "Enabled", text: qsTr("啟用"), width: table.enabledWidth },
+                { name: "Type", text: qsTr("類型"), width: table.typeWidth },
+                { name: "Freq", text: qsTr("頻率"), width: table.freqWidth, right: true },
+                { name: "Gain", text: qsTr("增益"), width: table.gainWidth + table.columnGap + table.readoutWidth },
+                { name: "Q", text: qsTr("Q"), width: table.qWidth, right: true },
+                { name: "Skip", text: "", width: table.skipWidth }
             ]
-            // 不截斷：「啟用」欄只有 24 寬，表頭文字比欄寬長一點，伸進欄距裡
+            // 不截斷：「啟用」欄只有 24 寬，表頭文字比欄寬長一點，伸進欄距裡。
+            // 頻率與 Q 的數值靠右，表頭跟著靠右
             delegate: Text {
                 required property var modelData
+                objectName: "eqHeader" + modelData.name
                 width: modelData.width
+                horizontalAlignment: modelData.right ? Text.AlignRight : Text.AlignLeft
                 anchors.verticalCenter: parent.verticalCenter
                 text: modelData.text
                 font: Theme.label

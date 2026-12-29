@@ -71,7 +71,8 @@ Item {
 
         function test_count_and_sidebar_order() {
             compare(page.countText, "8 張專輯")
-            compare(page.statusText, "8 張專輯")
+            // 專輯數只在篩選列，狀態列不重複（T-236）
+            compare(page.statusText ?? "", "")
             // 加入時間：新的在前
             compare(LibraryAlbums.albumIdAt(0), 8)
         }

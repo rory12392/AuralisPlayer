@@ -29,11 +29,10 @@ Item {
             return qsTr("已載入 %1 首").arg(n)
         return narrowed ? qsTr("%1 首符合").arg(n) : qsTr("%1 首").arg(n)
     }
-    // 主視窗的狀態列（PageArea）
-    property string statusText: countText
+    // 首數只寫在篩選列，主視窗的狀態列不重複，所以沒有 statusText
     property string statusTextLeft: list.visible ? list.selectionText : ""
 
-    // 頁面工具列（AppShell 放在搜尋框右邊）：「欄位」選單（T-90）
+    // 頁面工具列（內容區最上面一列）：「欄位」選單（T-90）
     // （工具列的 Loader 會把項目撐滿剩下的寬度，所以包一層 Row，按鈕維持自己的大小）
     property Component toolbar: Row {
         TrackColumnsButton {
@@ -117,9 +116,12 @@ Item {
         objectName: "libraryTracksEmpty"
         visible: page.empty && !page.narrowed
         anchors { left: parent.left; right: parent.right; top: filterBar.bottom; bottom: parent.bottom }
-        title: qsTr("音樂庫裡還沒有曲目")
-        description: qsTr("加入音樂資料夾後，曲目會出現在這裡。")
-        actionText: qsTr("加入音樂資料夾")
+        // 掃描中不請人加入資料夾；這一頁掃描完成才重讀
+        readonly property bool scanning: Library.scanning && !Library.scanDeferred
+        title: scanning ? qsTr("正在掃描音樂庫") : qsTr("音樂庫裡還沒有曲目")
+        description: scanning ? qsTr("掃描完成後，曲目會出現在這裡。")
+                              : qsTr("加入音樂資料夾後，曲目會出現在這裡。")
+        actionText: scanning ? "" : qsTr("加入音樂資料夾")
         onAction: Library.chooseFolder()
     }
 

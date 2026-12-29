@@ -10,17 +10,24 @@
 //   smallapi  output 能力表的 structSize 比 ABI 2 第一版小
 //   fnfail    進入點正常，建立工廠（createFactory）回傳錯誤碼（函式回錯）
 //   dsp       正確的 dsp 外掛（T-127），兩種處理都沒提供
-//   crashinit 進入點裡讓程式直接結束（abort；當掉偵測，T-177）：SEH 接不到，下次啟動要停用它
+//   crashinit 進入點裡直接結束行程（當掉偵測，T-177）：SEH 接不到，下次啟動要停用它
 //   crashplay 正確的 output 外掛，有一個裝置「當掉測試」：開始播放約 1 秒後在外掛自己的
-//             音訊執行緒裡（呼叫過 render 之後）abort（T-177，給里程碑在主程式上實測）
+//             音訊執行緒裡（呼叫過 render 之後）直接結束行程（T-177，給里程碑在主程式上實測）
+//   crashstart 和 crashplay 同一個裝置，在後端的 start() 裡直接結束行程（T-216）：
+//             標記要在這之前寫好
+//   holdplay  和 crashplay 同一個裝置，但不當掉：一直取音訊到停止為止（登出、一次性模式，T-204）
+//   dllsearch 進入點用檔名載入 auralis_search_probe.dll，載得到就回錯誤碼（DLL 搜尋位置，T-204）
 #include <auralis_plugin/dsp.h>
 #include <auralis_plugin/output.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <thread>
+
+#include <windows.h>
 
 #if FAKE_PLUGIN_ABI1
 // ABI 1 的進入點（沒有參數、交出 C++ 物件）。主程式要不呼叫它就拒載，被呼叫就是錯。
@@ -41,20 +48,29 @@ bool mode(const char* name) {
     throw std::runtime_error("假外掛初始化失敗");
 }
 
-/// 模擬外掛讓程式當掉：不跳錯誤對話框、不送錯誤報告（自動測試不能卡在對話框），直接結束。
+/// 模擬外掛讓程式當掉：直接結束行程，結束碼 3，不跳錯誤對話框。
+/// 不用「關掉錯誤報告的 abort」：它會先停掉其他執行緒再跑各 DLL 的收尾，收尾等鎖時行程不會結束，
+/// 測試就卡住。一般的 abort 不跑收尾，但會經過 Windows 錯誤報告。
 [[noreturn]] void crashNow() {
-    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
-    std::abort();
+    TerminateProcess(GetCurrentProcess(), 3);
 }
 
-/// crashplay 的裝置（只有一個）。
+/// 有裝置、可以播放的模式。
+bool playable() {
+    return mode("crashplay") || mode("crashstart") || mode("holdplay");
+}
+
+/// crashplay、crashstart、holdplay 的裝置（只有一個）。
 const AuralisOutputDevice kCrashDevice{sizeof(AuralisOutputDevice), "crash", "當掉測試"};
-/// crashplay 的後端（只有一個，靜態物件）。
+/// crashplay、crashstart、holdplay 的後端（只有一個，靜態物件）。
 struct FakeBackend {
     int unused;
 } g_backend;
 /// render 的目的緩衝區：最多 8 聲道、64 位元、64 框。
 double g_renderBuffer[64 * 8];
+/// holdplay 的音訊執行緒與停止旗標。
+std::thread g_holdThread;
+std::atomic<bool> g_holdStop{false};
 
 // 工廠只有一個（靜態物件），沒有裝置；後端永遠建不出來
 struct FakeFactory {
@@ -70,7 +86,7 @@ const char* AURALIS_CALL factoryNote(AuralisOutputFactory*) {
 }
 AuralisResult AURALIS_CALL factoryDevices(AuralisOutputFactory*,
                                           const AuralisOutputDevice** devices, uint32_t* count) {
-    if (mode("crashplay")) {
+    if (playable()) {
         *devices = &kCrashDevice;
         *count = 1;
         return AURALIS_OK;
@@ -81,7 +97,7 @@ AuralisResult AURALIS_CALL factoryDevices(AuralisOutputFactory*,
 }
 AuralisResult AURALIS_CALL factoryCreate(AuralisOutputFactory*, const char* deviceId,
                                          AuralisOutputBackend** backend) {
-    if (mode("crashplay") && deviceId != nullptr && std::strcmp(deviceId, kCrashDevice.id) == 0) {
+    if (playable() && deviceId != nullptr && std::strcmp(deviceId, kCrashDevice.id) == 0) {
         *backend = reinterpret_cast<AuralisOutputBackend*>(&g_backend);
         return AURALIS_OK;
     }
@@ -97,7 +113,7 @@ const char* AURALIS_CALL backendName(AuralisOutputBackend*) {
 }
 AuralisResult AURALIS_CALL backendOpen(AuralisOutputBackend*, const AuralisAudioFormat* requested,
                                        AuralisAudioFormat* actual) {
-    if (mode("crashplay") && requested != nullptr && actual != nullptr && requested->dsdRate == 0 &&
+    if (playable() && requested != nullptr && actual != nullptr && requested->dsdRate == 0 &&
         requested->channels <= 8) {
         const uint32_t size = actual->structSize;
         *actual = *requested;
@@ -107,10 +123,24 @@ AuralisResult AURALIS_CALL backendOpen(AuralisOutputBackend*, const AuralisAudio
     return AURALIS_ERR_BAD_STATE;
 }
 AuralisResult AURALIS_CALL backendStart(AuralisOutputBackend*, const AuralisRenderSource* source) {
-    if (!mode("crashplay") || source == nullptr) {
+    if (!playable() || source == nullptr) {
         return AURALIS_ERR_BAD_STATE;
     }
-    // 播放狀態先變成播放中（主程式寫下播放中標記），之後才在「音訊執行緒」裡當掉
+    if (mode("holdplay")) {
+        const AuralisRenderSource held = *source;
+        g_holdStop = false;
+        g_holdThread = std::thread([held] {
+            while (!g_holdStop) {
+                held.render(held.context, g_renderBuffer, 64);
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+        });
+        return AURALIS_OK;
+    }
+    if (mode("crashstart")) {
+        crashNow();
+    }
+    // 播放狀態先變成播放中，之後才在「音訊執行緒」裡當掉
     const AuralisRenderSource copy = *source;
     std::thread([copy] {
         std::this_thread::sleep_for(std::chrono::seconds(1));
@@ -119,7 +149,13 @@ AuralisResult AURALIS_CALL backendStart(AuralisOutputBackend*, const AuralisRend
     }).detach();
     return AURALIS_OK;
 }
-void AURALIS_CALL backendVoid(AuralisOutputBackend*) {}
+/// 停止與關閉都用這個；沒有在播放時什麼都不做。
+void AURALIS_CALL backendStop(AuralisOutputBackend*) {
+    g_holdStop = true;
+    if (g_holdThread.joinable()) {
+        g_holdThread.join();
+    }
+}
 AuralisResult AURALIS_CALL backendPlaybackError(AuralisOutputBackend*, const char**) {
     return AURALIS_OK;
 }
@@ -148,8 +184,8 @@ const AuralisOutputBackendApi kBackendApi{sizeof(AuralisOutputBackendApi),
                                           backendName,
                                           backendOpen,
                                           backendStart,
-                                          backendVoid,
-                                          backendVoid,
+                                          backendStop,
+                                          backendStop,
                                           backendPlaybackError,
                                           backendText,
                                           backendText};
@@ -173,6 +209,9 @@ auralis_plugin_entry2(const AuralisHostApi* host, const AuralisPluginInfo** info
     }
     if (mode("crashinit")) {
         crashNow();
+    }
+    if (mode("dllsearch") && LoadLibraryW(L"auralis_search_probe.dll") != nullptr) {
+        return AURALIS_ERR_FAILED;
     }
     if (mode("null")) {
         *info = nullptr;

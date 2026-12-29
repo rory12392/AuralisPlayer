@@ -62,8 +62,9 @@ Item {
     readonly property bool loading: !failed && !LibraryFolders.loaded
     readonly property string countText: LibraryFolders.tracksLoaded && LibraryFolders.tracksError.length === 0
         ? qsTr("%1 首").arg(Number(LibraryFolders.trackCount).toLocaleString(Qt.locale(), "f", 0)) : ""
-    // 主視窗的狀態列（PageArea）
-    property string statusText: countText
+    // 掃描中還沒有內容時，空狀態不請人加入資料夾
+    readonly property bool scanning: Library.scanning && !Library.scanDeferred
+    // 首數只寫在路徑列，主視窗的狀態列不重複，所以沒有 statusText
     property string statusTextLeft: trackList.visible ? trackList.selectionText : ""
 
     Component.onCompleted: LibraryFolders.load()
@@ -233,6 +234,7 @@ Item {
             }
             Text {
                 id: pathCount
+                objectName: "folderCount"
                 anchors { right: parent.right; rightMargin: Theme.space6; verticalCenter: parent.verticalCenter }
                 text: page.countText
                 font: Theme.monoSmall
@@ -294,7 +296,7 @@ Item {
             visible: LibraryFolders.tracksLoaded && LibraryFolders.tracksError.length === 0
                      && !LibraryFolders.selectedMissing && LibraryFolders.trackCount === 0
             anchors { left: parent.left; right: parent.right; top: pathBar.bottom; bottom: parent.bottom }
-            title: qsTr("這個資料夾裡沒有曲目")
+            title: page.scanning ? qsTr("正在掃描音樂庫") : qsTr("這個資料夾裡沒有曲目")
         }
 
         ErrorBlock {
@@ -326,9 +328,10 @@ Item {
         objectName: "foldersEmpty"
         visible: LibraryFolders.loaded && treeList.count === 0 && !page.failed
         anchors.fill: parent
-        title: qsTr("音樂庫裡還沒有資料夾")
-        description: qsTr("加入音樂資料夾後，資料夾會出現在這裡。")
-        actionText: qsTr("加入音樂資料夾")
+        title: page.scanning ? qsTr("正在掃描音樂庫") : qsTr("音樂庫裡還沒有資料夾")
+        description: page.scanning ? qsTr("掃描到的資料夾會陸續出現在這裡。")
+                                   : qsTr("加入音樂資料夾後，資料夾會出現在這裡。")
+        actionText: page.scanning ? "" : qsTr("加入音樂資料夾")
         onAction: Library.chooseFolder()
     }
 

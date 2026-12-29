@@ -4,7 +4,7 @@ import "UpsampleReason.js" as UpsampleReason
 
 // 設定頁「音訊處理」分區的升頻段（畫面規格 S-16 第 3a 項，US-20、AC-22-1；放在分區的 upsampleSlot）：
 // 髮絲線、小標「升頻」、「開啟升頻」與說明、外掛不可用時的原因＋「外掛設定」、上限取樣率、
-// 兩個以上外掛時的「升頻外掛」擇一、狀態行。值都在單例 Upsample（輸出面板的升頻列讀同一份），
+// 兩個以上外掛時的「升頻外掛」擇一、外掛做得到時的「DSD 重新調變」（US-31）、狀態行。值都在單例 Upsample（輸出面板的升頻列讀同一份），
 // 改了立即生效，沒有「儲存」鈕。
 Column {
     id: block
@@ -14,6 +14,8 @@ Column {
 
     objectName: "upsampleBlock"
     spacing: Theme.space3
+    // 每次開設定頁重新問外掛能不能重新調變（外掛的設定檔可能改過）
+    Component.onCompleted: Upsample.refreshRemodulation()
 
     Rectangle {
         width: block.width
@@ -76,7 +78,7 @@ Column {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             text: qsTr("外掛設定")
-            onClicked: Navigator.open("settings", { "section": "plugins" })
+            onClicked: Navigator.open("settings", { "section": "plugins", "request": Date.now() })
         }
     }
 
@@ -148,6 +150,56 @@ Column {
         }
     }
 
+    // 作用中的外掛能把 DSD 再調變成更高的 DSD 時才出現（US-31，AC-31-4）；說明較長，放在可以換行的文字
+    Item {
+        objectName: "upsampleRemodulateRow"
+        width: block.width
+        visible: Upsample.remodulateAvailable
+        height: visible ? Math.max(remodulateNames.implicitHeight, remodulate.implicitHeight) : 0
+
+        Column {
+            id: remodulateNames
+            anchors.left: parent.left
+            anchors.right: remodulate.left
+            anchors.rightMargin: Theme.space4
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Theme.space1
+
+            Text {
+                width: remodulateNames.width
+                text: qsTr("DSD 重新調變")
+                font: Theme.body
+                color: Theme.ink
+                elide: Text.ElideRight
+            }
+            Text {
+                id: remodulateNote
+                objectName: "upsampleRemodulateNote"
+                width: remodulateNames.width
+                text: qsTr("把 DSD 曲目轉成高取樣率 PCM，再調變成更高的 DSD 速率。開啟後 DSD 不再是位元完美。")
+                      + (Upsample.enabled ? "" : qsTr("開啟升頻後才能使用。"))
+                font: Theme.small
+                color: Theme.inkMuted
+                wrapMode: Text.Wrap
+            }
+        }
+        Checkbox {
+            id: remodulate
+            objectName: "upsampleRemodulate"
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            text: qsTr("開啟")
+            Accessible.name: qsTr("開啟 DSD 重新調變")
+            Accessible.description: remodulateNote.text
+            enabled: Upsample.enabled
+            checked: Upsample.remodulateDsd
+            onToggled: {
+                Upsample.remodulateDsd = checked
+                checked = Qt.binding(() => Upsample.remodulateDsd)
+            }
+        }
+    }
+
     // 狀態行：上次選的外掛沒載入時寫這件事，否則寫目前這首（升頻關閉、停止時不顯示）
     Text {
         objectName: "upsampleStatus"
@@ -157,7 +209,7 @@ Column {
               ? qsTr("上次選的升頻外掛「%1」這次沒有載入，升頻已關閉。")
                     .arg(UpsampleReason.name(Plugins.rows, Upsample.missingPluginId))
               : Upsample.statusText
-        font: Theme.small
+        font: Theme.monoSmall
         color: Theme.inkMuted
         wrapMode: Text.Wrap
     }

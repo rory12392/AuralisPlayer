@@ -128,9 +128,10 @@ QString rgStatusText(RgMode mode, bool preventClipping, const QString& dsdRoute,
         return {};
     }
     if (!dsdRoute.isEmpty()) {
-        // 核心的 DSD 路徑不經過處理器鏈（DoP 與原生改了就變成噪音；轉 PCM 目前也一樣旁通）
+        // 核心不對 DSD 曲目套用 ReplayGain：DoP 與原生改了就變成噪音；轉 PCM、重新調變（送出去也是
+        // DoP 或原生，這裡分不出來）只套用其他處理器
         return dsdRoute == QStringLiteral("轉 PCM") ? tr("DSD 轉 PCM 時不作用")
-                                                    : tr("DSD 直通時不作用");
+                                                    : tr("DSD 播放時不作用");
     }
     if (!gain) {
         return {};

@@ -51,4 +51,14 @@ std::shared_ptr<DsdSink> OutputRegistryImpl::dsdSink() const {
     return m_dsdSink;
 }
 
+void OutputRegistryImpl::setDsdToPcm(std::shared_ptr<DsdToPcm> converter) {
+    std::lock_guard lock(m_mutex);
+    m_dsdToPcm = std::move(converter);
+}
+
+std::shared_ptr<DsdToPcm> OutputRegistryImpl::dsdToPcm() const {
+    std::lock_guard lock(m_mutex);
+    return m_dsdToPcm;
+}
+
 } // namespace auralis::core

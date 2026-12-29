@@ -55,6 +55,50 @@ function click(ctx, row) {
     ctx.selection.click(row)
 }
 
+// 上下鍵的目的列：上面沒有整列時留在原地；最後一列不滿時，下一列沒有對齊的格子就到最後一格
+function rowAbove(ctx, current) {
+    return current - ctx.rowStep >= 0 ? current - ctx.rowStep : current
+}
+function rowBelow(ctx, current) {
+    const last = ctx.list.count - 1
+    const onLastRow = Math.floor(current / ctx.rowStep) === Math.floor(last / ctx.rowStep)
+    return onLastRow ? current : Math.min(last, current + ctx.rowStep)
+}
+
+// 封面牆才有的鍵（AC-37-6），handleKey 之前呼叫；處理了回傳 true。ctx 另外要有：
+//   pageStep   PageUp、PageDown 一次移幾格（整列的倍數）
+//   jump       function(from, key)：從 from 往後找首字符合的列，沒有時 -1
+function handleGridKey(ctx, event) {
+    if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+        return false
+    const shift = (event.modifiers & Qt.ShiftModifier) !== 0
+    const current = Math.max(0, ctx.list.currentIndex)
+    switch (event.key) {
+    case Qt.Key_Home:
+        moveTo(ctx, 0, shift)
+        return true
+    case Qt.Key_End:
+        moveTo(ctx, ctx.list.count - 1, shift)
+        return true
+    case Qt.Key_PageUp:
+        moveTo(ctx, current - ctx.pageStep, shift)
+        return true
+    case Qt.Key_PageDown:
+        moveTo(ctx, current + ctx.pageStep, shift)
+        return true
+    }
+    // 字母、數字與注音鍵盤用到的標點：沒有符合的也吃掉，不往外傳成別的動作
+    const letter = event.key >= Qt.Key_A && event.key <= Qt.Key_Z
+    const digit = event.key >= Qt.Key_0 && event.key <= Qt.Key_9
+    const mark = [Qt.Key_Comma, Qt.Key_Period, Qt.Key_Slash, Qt.Key_Semicolon, Qt.Key_Minus].includes(event.key)
+    if (!letter && !digit && !mark)
+        return false
+    const row = ctx.jump(ctx.list.currentIndex, event.key)
+    if (row >= 0)
+        moveTo(ctx, row, false)
+    return true
+}
+
 // 處理了回傳 true（呼叫端設 event.accepted）
 function handleKey(ctx, event) {
     const shift = (event.modifiers & Qt.ShiftModifier) !== 0
@@ -66,10 +110,10 @@ function handleKey(ctx, event) {
     }
     switch (event.key) {
     case Qt.Key_Up:
-        moveTo(ctx, current < 0 ? 0 : current - ctx.rowStep, shift)
+        moveTo(ctx, current < 0 ? 0 : rowAbove(ctx, current), shift)
         return true
     case Qt.Key_Down:
-        moveTo(ctx, current < 0 ? 0 : current + ctx.rowStep, shift)
+        moveTo(ctx, current < 0 ? 0 : rowBelow(ctx, current), shift)
         return true
     case Qt.Key_Left:
         if (ctx.colStep === 0)

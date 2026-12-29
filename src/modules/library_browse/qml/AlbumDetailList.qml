@@ -30,6 +30,7 @@ ListView {
         ]
         return compact ? all.filter(c => c.id !== "sampleRate") : all
     }
+    readonly property var noTrack: ({ trackNo: 0, title: "", durationText: "", qualityText: "", path: "", subsong: 0 })
 
     clip: true
     // 關閉程式時單例可能比頁面先被拆掉（source 變 null），繫結要防呆
@@ -106,11 +107,16 @@ ListView {
             onTapped: ListActions.openMenuAt(list.actions, group.index)
         }
 
-        // 選取的專輯：surfaceRaised 底（同選取列）
+        // 選取的專輯：surfaceRaised 底＋左側 3px amber 線（同選取列）
         Rectangle {
             anchors.fill: parent
             visible: group.selected
             color: Theme.surfaceRaised
+            Rectangle {
+                width: 3 * Theme.hairline
+                height: parent.height
+                color: Theme.amber
+            }
         }
 
         Cover {
@@ -174,17 +180,52 @@ ListView {
             }
         }
 
-        Column {
+        // 只建看得到的曲目列（T-244）：一次建好整張專輯會讓捲動掉幀。高度照全部的曲目算
+        Item {
             id: trackColumn
             anchors { left: info.right; leftMargin: Theme.space4; right: parent.right; top: cover.top }
+            height: tracks.length * Theme.rowHeightCompact
+
+            readonly property var tracks: group.model.tracks
+            // 要建的列 [x, y)：看得到的，前後各多兩列。放在同一個值裡，兩端才會一起變
+            readonly property point range: {
+                const top = list.contentY - group.y - y
+                const row = offset => Math.max(0, Math.min(tracks.length, offset))
+                return Qt.point(row(Math.floor(top / Theme.rowHeightCompact) - 2),
+                                row(Math.ceil((top + list.height) / Theme.rowHeightCompact) + 2))
+            }
+            onRangeChanged: updateRows()
+            Component.onCompleted: updateRows()
+
+            // 只增減兩端，留著的列不重建
+            function updateRows() {
+                const first = range.x
+                const end = range.y
+                while (rows.count > 0 && rows.get(0).track < first)
+                    rows.remove(0)
+                while (rows.count > 0 && rows.get(rows.count - 1).track >= end)
+                    rows.remove(rows.count - 1)
+                if (rows.count === 0 && first < end)
+                    rows.append({ track: first })
+                while (rows.count > 0 && rows.get(0).track > first)
+                    rows.insert(0, { track: rows.get(0).track - 1 })
+                while (rows.count > 0 && rows.get(rows.count - 1).track < end - 1)
+                    rows.append({ track: rows.get(rows.count - 1).track + 1 })
+            }
+
+            ListModel {
+                id: rows
+            }
 
             Repeater {
-                model: group.model.tracks
+                model: rows
                 delegate: TrackRow {
                     id: trackRow
-                    required property int index
-                    required property var modelData
+                    required property int track
+                    // 曲目變少時，多的列在移除之前先是空的
+                    readonly property var modelData: trackColumn.tracks[track] ?? list.noTrack
 
+                    y: track * Theme.rowHeightCompact
                     width: trackColumn.width
                     showCover: false
                     activeFocusOnTab: false
@@ -197,11 +238,13 @@ ListView {
                     playing: LibraryPlayback.currentKey.length > 0
                              && LibraryPlayback.currentKey === LibraryPlayback.keyOf(modelData.path, modelData.subsong)
                     onClicked: ListActions.click(list.actions, group.index)
-                    onDoubleClicked: list.source.playAlbum(group.index, trackRow.index)
+                    onDoubleClicked: list.source.playAlbum(group.index, trackRow.track)
 
-                    // 在曲目列上按右鍵：只對這一首（前往專輯、開啟檔案位置才用得到）
+                    // 在曲目列上按右鍵：只對這一首（前往專輯、開啟檔案位置才用得到）。按下就取得獨占，
+                    // 不然整組的右鍵也會收到同一次點擊，把內容換成整張專輯（T-245）
                     TapHandler {
                         acceptedButtons: Qt.RightButton
+                        gesturePolicy: TapHandler.ReleaseWithinBounds
                         onTapped: {
                             list.currentIndex = group.index
                             list.forceActiveFocus()
@@ -216,7 +259,7 @@ ListView {
         Rectangle {
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
             height: Theme.hairline
-            color: Theme.line
+            color: Theme.lineFaint
         }
     }
 }

@@ -17,7 +17,7 @@ namespace {
 Q_LOGGING_CATEGORY(lcBackdrop, "auralis.lyr.backdrop")
 
 /// 沒有封面時的底色（DESIGN §2.3，同 Void 的 bg）。
-constexpr quint32 kNoCover = 0x050505;
+constexpr quint32 kNoCover = 0x060607;
 constexpr double kMaxLightness = 0.10;
 constexpr double kMaxSaturation = 0.40;
 

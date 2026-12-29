@@ -20,6 +20,9 @@ namespace {
 constexpr int kVersion = 1;
 /// 標記與紀錄都很小；超過就當成損毀（不把整個大檔讀進來）。
 constexpr qint64 kMaxFileSize = 1024 * 1024;
+/// 日誌裡的標記名稱。
+constexpr const char* kInitMarkerName = "初始化標記";
+constexpr const char* kPlayingMarkerName = "播放中標記";
 
 QString kindName(PluginCrashKind kind) {
     return kind == PluginCrashKind::SuspectedCrash ? QStringLiteral("suspectedCrash")
@@ -77,6 +80,19 @@ void writeObject(const QString& path, const QJsonObject& object) {
         file.write(QJsonDocument(object).toJson(QJsonDocument::Compact)) < 0 || !file.commit()) {
         qCWarning(lcPlugins).noquote() << "寫不進外掛的當掉標記：" << path << file.errorString();
     }
+}
+
+/// 刪標記；what 是日誌裡的名稱。本來就不在也算成功；刪不掉時寫警告、回傳 false：呼叫端要記得
+/// 之後再刪，不然下次啟動會誤判成當掉。
+bool removeMarker(const QString& path, const char* what) {
+    QFile marker(path);
+    if (marker.remove() || !marker.exists()) {
+        return true;
+    }
+    qCWarning(lcPlugins).noquote()
+        << QStringLiteral("刪不掉%1 %2：").arg(QString::fromUtf8(what), QFileInfo(path).fileName())
+        << marker.errorString();
+    return false;
 }
 
 QJsonArray toArray(const QList<PluginMark>& plugins) {
@@ -147,9 +163,13 @@ QList<AutoDisabledPlugin> PluginCrashGuard::recover() {
         }
     }
     QList<AutoDisabledPlugin> recovered;
-    const auto take = [&](const QString& path, PluginCrashKind kind) {
+    if (m_observeOnly) {
+        return recovered;
+    }
+    // 回傳標記是不是還留著（刪不掉）
+    const auto take = [&](const QString& path, PluginCrashKind kind, const char* what) {
         if (!QFileInfo::exists(path)) {
-            return;
+            return false;
         }
         if (const auto marker = readObject(path)) {
             const QString session = marker->value(QStringLiteral("session")).toString();
@@ -165,11 +185,11 @@ QList<AutoDisabledPlugin> PluginCrashGuard::recover() {
                     << mark.id << kindName(kind);
             }
         }
-        QFile::remove(path);
+        return !removeMarker(path, what);
     };
     // 兩個標記都列到同一個外掛時，以初始化沒有完成為準（比較確定）
-    take(initMarkerPath(), PluginCrashKind::InitFailed);
-    take(playingMarkerPath(), PluginCrashKind::SuspectedCrash);
+    m_initLeft = take(initMarkerPath(), PluginCrashKind::InitFailed, kInitMarkerName);
+    m_playingLeft = take(playingMarkerPath(), PluginCrashKind::SuspectedCrash, kPlayingMarkerName);
     if (!recovered.isEmpty()) {
         saveRecord();
     }
@@ -201,6 +221,10 @@ bool PluginCrashGuard::clear(const QString& id) {
 }
 
 void PluginCrashGuard::beginInit(const QString& phase, const QList<PluginMark>& plugins) {
+    if (m_observeOnly) {
+        return;
+    }
+    m_initLeft = false; // 換成有效的標記：endInit 之前不能刪
     writeObject(initMarkerPath(), {{QStringLiteral("version"), kVersion},
                                    {QStringLiteral("session"), m_session},
                                    {QStringLiteral("phase"), phase},
@@ -208,14 +232,24 @@ void PluginCrashGuard::beginInit(const QString& phase, const QList<PluginMark>& 
 }
 
 void PluginCrashGuard::endInit() {
-    QFile::remove(initMarkerPath());
+    if (!m_observeOnly) {
+        m_initLeft = !removeMarker(initMarkerPath(), kInitMarkerName);
+    }
 }
 
 void PluginCrashGuard::setPlaying(const QList<PluginMark>& plugins) {
+    if (m_observeOnly) {
+        return;
+    }
+    if (m_initLeft) {
+        m_initLeft = !removeMarker(initMarkerPath(), kInitMarkerName);
+    }
     if (plugins.isEmpty()) {
-        if (m_playingWritten) {
-            QFile::remove(playingMarkerPath());
+        // 刪不掉時旗標留著：下次停止播放或程式結束前會再刪
+        if ((m_playingWritten || m_playingLeft) &&
+            removeMarker(playingMarkerPath(), kPlayingMarkerName)) {
             m_playingWritten = false;
+            m_playingLeft = false;
         }
         return;
     }
@@ -229,6 +263,9 @@ void PluginCrashGuard::setPlaying(const QList<PluginMark>& plugins) {
 }
 
 void PluginCrashGuard::saveRecord() const {
+    if (m_observeOnly) {
+        return;
+    }
     if (m_disabled.isEmpty()) {
         QFile::remove(recordPath());
         return;

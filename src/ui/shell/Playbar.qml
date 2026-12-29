@@ -1,7 +1,7 @@
 import QtQuick
 
-// 播放列（畫面規格 S-02、介面規範 §4）：左邊播放／暫停、停止、上一首、下一首；中間封面縮圖（面板收合時）、
-// 曲名與藝人、隨機與重複、進度條與時間；右邊是輸出按鈕（OutputButton，放在 outputSlot）與音量。
+// 播放列（畫面規格 S-02、介面規範 §4）：左邊播放／暫停、停止、上一首、下一首；中間封面縮圖（面板沒有顯示時）、
+// 曲名與藝人、隨機與重複、進度條與時間；右邊是音量、佇列、正在播放面板的開關與迷你播放器。
 // 資料與操作都經 Player（PlaybackService）。沒有曲目時中段寫「尚未播放」，佇列也是空的時傳輸鍵停用。
 // 快捷鍵（空白鍵、Ctrl+←／→）在主視窗殼處理，焦點在哪裡都能用。
 Item {
@@ -9,6 +9,8 @@ Item {
 
     // 播放列橫跨整個視窗；和正在播放面板自動收合的寬度（1200）相同
     readonly property bool wide: width >= 1200
+    // 面板實際有沒有顯示：只在音樂分頁，其他分頁時收起但不改使用者存的開合狀態
+    readonly property bool panelShown: ShellState.panelOpen && Navigator.currentTopTab.length === 0
     readonly property string repeatLabel: Player.repeatMode === "all" ? qsTr("全部")
                                           : Player.repeatMode === "one" ? qsTr("單曲") : qsTr("關")
 
@@ -61,112 +63,10 @@ Item {
         }
     }
 
-    // 輸出按鈕的位置（S-02 右側）：顯示輸出路徑、裝置、取樣率與位元完美；
-    // 窄視窗時只留取樣率與狀態點（介面規範 §4），所以寬度跟著視窗寬度變
-    // 音量（S-02 最右側，AC-02-7）：標籤「音量」、滑桿、數值。100% 以外時輸出狀態變成非位元完美
-    // （輸出按鈕寫「音量 n%」）；DSD 直通播放中停用，滑鼠移上去說明原因。窄視窗不顯示標籤。
-    Item {
-        id: volumeArea
-        objectName: "volumeArea"
-        anchors.right: parent.right
-        anchors.rightMargin: Theme.space6
-        anchors.verticalCenter: parent.verticalCenter
-        width: volumeRow.width
-        height: Theme.controlHeight
-
-        Row {
-            id: volumeRow
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Theme.space2
-
-            Text {
-                visible: bar.wide
-                anchors.verticalCenter: parent.verticalCenter
-                text: qsTr("音量")
-                font: Theme.label
-                color: Theme.inkMuted
-            }
-            Slider {
-                id: volume
-                objectName: "volumeSlider"
-                anchors.verticalCenter: parent.verticalCenter
-                width: bar.wide ? Theme.space24 : Theme.space12 + Theme.space4
-                label: qsTr("音量")
-                Accessible.description: Player.volumeUnavailableReason
-                enabled: Player.volumeAvailable
-                from: 0
-                to: 100
-                // 不設 stepSize：設了滑鼠的落點會被取到級距上；左右鍵一次 5%
-                keyStep: 5
-                value: Player.volume
-
-                // 拖曳與方向鍵都立即生效；使用者動過之後 value 不再跟著服務，放開（或按完鍵）時接回
-                onMoved: {
-                    Player.volume = Math.round(value)
-                    if (!pressed)
-                        value = Qt.binding(() => Player.volume)
-                }
-                onPressedChanged: {
-                    if (pressed)
-                        value = value
-                    else
-                        value = Qt.binding(() => Player.volume)
-                }
-            }
-            Text {
-                objectName: "volumeText"
-                anchors.verticalCenter: parent.verticalCenter
-                // 固定寬度（放得下「100%」），數值變動時滑桿不位移
-                width: Theme.space8 + Theme.space1
-                horizontalAlignment: Text.AlignRight
-                text: qsTr("%1%").arg(Player.volume)
-                font: Theme.monoSmall
-                color: Player.volumeAvailable ? Theme.inkMuted : Theme.inkFaint
-            }
-            // 迷你播放器（S-02、AC-24-1）：音量右邊，只有模組登記了替代視窗才出現；
-            // 全螢幕中播放列不顯示，核心的 showAlternate 也不作用
-            IconButton {
-                objectName: "miniPlayerButton"
-                anchors.verticalCenter: parent.verticalCenter
-                visible: WindowMode.available
-                iconName: "mini-player"
-                text: qsTr("迷你播放器（Ctrl+M）")
-                onClicked: WindowMode.showAlternate()
-            }
-        }
-
-        // 停用的滑桿收不到滑鼠事件，hover 由外層偵測
-        HoverHandler {
-            id: volumeHover
-        }
-        ToolTip {
-            objectName: "volumeToolTip"
-            visible: !Player.volumeAvailable && volumeHover.hovered
-            text: Player.volumeUnavailableReason
-        }
-    }
-
-    Item {
-        id: outputSlot
-        objectName: "outputSlot"
-        anchors.right: volumeArea.left
-        anchors.rightMargin: Theme.space4
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        width: bar.wide ? Theme.panelWidth : Theme.sidebarWidth / 2
-
-        OutputButton {
-            objectName: "outputButton"
-            anchors.fill: parent
-            anchors.topMargin: Theme.space4
-            anchors.bottomMargin: Theme.space4
-            compact: !bar.wide
-        }
-    }
-
     Cover {
         id: cover
-        visible: !ShellState.panelOpen
+        objectName: "playbarCover"
+        visible: !bar.panelShown
         anchors.left: transport.right
         anchors.leftMargin: Theme.space6
         anchors.verticalCenter: parent.verticalCenter
@@ -180,7 +80,7 @@ Item {
         id: middle
         anchors.left: cover.visible ? cover.right : transport.right
         anchors.leftMargin: Theme.space6
-        anchors.right: outputSlot.left
+        anchors.right: actions.left
         anchors.rightMargin: Theme.space6
         anchors.top: parent.top
         anchors.bottom: parent.bottom
@@ -191,7 +91,7 @@ Item {
             visible: !nowPlaying.visible
             anchors.verticalCenter: parent.verticalCenter
             text: qsTr("尚未播放")
-            font: Theme.body
+            font: Theme.bodyMedium
             color: Theme.inkMuted
         }
 
@@ -229,7 +129,7 @@ Item {
                     Text {
                         width: Math.max(0, parent.width - titleText.width - parent.spacing)
                         text: Player.artist
-                        font: Theme.body
+                        font: Theme.bodyMedium
                         color: Theme.inkMuted
                         elide: Text.ElideRight
                     }
@@ -295,7 +195,7 @@ Item {
                     font: Theme.monoSmall
                     color: Theme.inkMuted
                 }
-                Slider {
+                WaveformSeek {
                     id: progress
                     objectName: "progressSlider"
                     anchors.left: positionText.right
@@ -303,7 +203,7 @@ Item {
                     anchors.right: durationText.left
                     anchors.rightMargin: Theme.space3
                     anchors.verticalCenter: parent.verticalCenter
-                    variant: "progress"
+                    peaks: Waveform.peaks
                     label: qsTr("播放進度")
                     enabled: Player.durationMs > 0
                     from: 0
@@ -336,6 +236,55 @@ Item {
                     color: Theme.inkMuted
                 }
             }
+        }
+    }
+
+    Row {
+        id: actions
+        objectName: "playbarActions"
+        anchors.right: parent.right
+        anchors.rightMargin: Theme.space6
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: Theme.space2
+
+        VolumeControl {
+            objectName: "volumeArea"
+            anchors.verticalCenter: parent.verticalCenter
+            wide: bar.wide
+        }
+        // 佇列：展開右面板的佇列頁籤（不在音樂分頁時殼會先切回去）
+        IconButton {
+            objectName: "queueButton"
+            anchors.verticalCenter: parent.verticalCenter
+            size: 40
+            iconName: "queue"
+            text: qsTr("佇列")
+            onClicked: Navigator.showPanel("panel/queue")
+        }
+        IconButton {
+            objectName: "panelToggle"
+            anchors.verticalCenter: parent.verticalCenter
+            size: 40
+            iconName: "panel"
+            text: qsTr("正在播放面板")
+            checkable: true
+            checked: bar.panelShown
+            // 按鈕自己切換會斷掉繫結；以面板實際的狀態為準
+            onToggled: {
+                ShellState.panelToggleRequested()
+                checked = Qt.binding(() => bar.panelShown)
+            }
+        }
+        // 迷你播放器（S-02、AC-24-1）：最右邊，只有模組登記了替代視窗才出現；
+        // 全螢幕中播放列不顯示，核心的 showAlternate 也不作用
+        IconButton {
+            objectName: "miniPlayerButton"
+            anchors.verticalCenter: parent.verticalCenter
+            visible: WindowMode.available
+            size: 40
+            iconName: "mini-player"
+            text: qsTr("迷你播放器（Ctrl+M）")
+            onClicked: WindowMode.showAlternate()
         }
     }
 }

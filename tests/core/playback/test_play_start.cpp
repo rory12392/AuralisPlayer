@@ -255,7 +255,7 @@ TEST_CASE("AC-11-2（T-113）：開檔中關掉服務（關程式）不當掉，
 
 TEST_CASE("AC-11-2（T-125）：播放中按下一首、開檔還沒完成時清空佇列，留下要開的那首並接著播它") {
     Fixture f;
-    const TrackRef a = f.add("a", 8.0, 1); // 剩 5 秒才預開下一首：按下一首時還沒預開 b
+    const TrackRef a = f.add("a", 60.0, 1); // 剩 30 秒才預開下一首：按下一首時還沒預開 b
     const TrackRef b = f.add("b", 1.0, 2, 300);
     const TrackRef c = f.add("c", 0.5, 3);
     f.service->playFrom({a, b, c}, 0);
@@ -276,14 +276,14 @@ TEST_CASE("AC-11-2（T-125）：播放中按下一首、開檔還沒完成時清
 
 TEST_CASE("AC-11-2（T-125）：從停止開始播短曲、預填已預開下一首時「接著播放」，下一首是新插入的") {
     Fixture f;
-    const TrackRef a = f.add("a", 1.0, 1);
+    const TrackRef a = f.add("a", 0.5, 1);
     const TrackRef c = f.add("c", 0.5, 3, 300);
     const TrackRef b = f.add("b", 0.5, 2);
     QStringList played;
     QObject::connect(f.service.get(), &PlaybackService::trackChanged, f.service.get(),
                      [&] { played << f.service->currentEntry()->track.path; });
     f.service->playFrom({a, c}, 0);
-    // a 不到 5 秒：開始播放的預填就會預開 c；等它真的在開 c（開始還沒完成）再插入 b
+    // a 比緩衝短：開始播放的預填就解完 a、在等 c；等它真的在開 c（開始還沒完成）再插入 b
     REQUIRE(f.drive([&] { return f.factory->opens(c.path) == 1; }));
     REQUIRE(f.service->state() != State::Playing);
     f.service->enqueueNext({b});

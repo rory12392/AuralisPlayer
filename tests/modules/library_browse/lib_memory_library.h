@@ -11,6 +11,7 @@
 #include <QHash>
 
 #include <atomic>
+#include <functional>
 #include <mutex>
 
 namespace auralis::test {
@@ -53,22 +54,39 @@ public:
         m_folders = std::move(folders);
     }
     mutable std::atomic<int> trackCalls{0};
+    mutable std::atomic<int> albumCalls{0};
+    /// tracks() 總共回傳過幾首。
+    mutable std::atomic<int> tracksReturned{0};
     std::atomic<bool> failFolders{false};
+    /// tracks() 開始時在呼叫端的執行緒呼叫（測試用來停住或丟例外）；開始查詢前設好，之後不改。
+    std::function<void(const TrackFilter&)> onTracks;
     Result<std::optional<TrackInfo>> findByIdentity(const QString&, quint32) const override {
         return std::optional<TrackInfo>();
     }
     Result<QList<TrackInfo>> tracks(const TrackFilter& filter) const override {
         ++trackCalls;
+        if (onTracks) {
+            onTracks(filter);
+        }
         std::lock_guard lock(m_mutex);
         QList<TrackInfo> result;
         for (const TrackInfo& t : m_tracks) {
-            if (filter.folderId == 0 || t.folderId == filter.folderId) {
+            // 搜尋只比一個詞（真的分詞規則由 LibraryQuery 自己的測試驗）
+            const QString text = normalizeSearchText(t.title + t.artist + t.album);
+            if ((filter.folderId == 0 || t.folderId == filter.folderId) &&
+                (filter.albumId == 0 || t.albumId == filter.albumId) &&
+                (filter.artist.isEmpty() || t.artist == filter.artist ||
+                 t.albumArtist == filter.artist) &&
+                text.contains(normalizeSearchText(filter.search))) {
                 result.append(t);
             }
         }
+        result = result.mid(filter.offset, filter.limit);
+        tracksReturned += static_cast<int>(result.size());
         return result;
     }
     Result<QList<AlbumInfo>> albums() const override {
+        ++albumCalls;
         std::lock_guard lock(m_mutex);
         return m_albums;
     }

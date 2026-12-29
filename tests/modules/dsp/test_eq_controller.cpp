@@ -231,3 +231,37 @@ TEST_CASE("Nyquist：略過的段依目前曲目進等化器的取樣率，暫�
     CHECK(s.eq->skippedBands().isEmpty());
     CHECK_FALSE(s.eq->dsdPassthrough());
 }
+
+TEST_CASE("AC-31-3：DSD 重新調變時等化器可以用，取樣率是中間的 PCM；切到直通照舊標示") {
+    PresetEnv env;
+    Session s(env);
+    s.playback.resetPaused(1, 0);
+    for (const char* route : {"remodulatedDop", "remodulatedNative"}) {
+        CAPTURE(route);
+        s.playback.setDsd(QLatin1String(route));
+        CHECK_FALSE(s.eq->dsdPassthrough());
+        CHECK(s.eq->nyquist() == 176400.0);
+        s.playback.setDsd(QStringLiteral("dop"));
+        CHECK(s.eq->dsdPassthrough());
+        CHECK(s.eq->nyquist() == 0.0);
+        s.playback.setDsd(QStringLiteral("native"));
+        CHECK(s.eq->dsdPassthrough());
+        s.playback.setDsd(QLatin1String(route));
+        s.playback.setDsd(QStringLiteral("pcm"));
+        CHECK_FALSE(s.eq->dsdPassthrough());
+        CHECK(s.eq->nyquist() == 88200.0);
+    }
+
+    // 只有轉換狀態改變（輸出狀態相同、不會再通知）也要重算
+    s.playback.setDsd(QStringLiteral("remodulatedDop"));
+    auto conversion = s.playback.rateConversion();
+    conversion.intermediateRate = 384000;
+    s.playback.setRateConversion(conversion);
+    CHECK(s.eq->nyquist() == 192000.0);
+
+    // PCM 轉 DSD：等化器在轉換之前，用來源的取樣率
+    s.playback.setOutputStatus(playing(44100));
+    s.playback.setRateConversion({auralis::RateConversionStatus::State::ToDsd, 44100, 5644800});
+    CHECK_FALSE(s.eq->dsdPassthrough());
+    CHECK(s.eq->nyquist() == 22050.0);
+}

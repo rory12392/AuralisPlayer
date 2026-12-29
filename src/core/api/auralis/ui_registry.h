@@ -1,5 +1,8 @@
 #pragma once
 
+#include <auralis/search_provider.h>
+#include <auralis/ui_command.h>
+
 #include <QString>
 #include <QStringList>
 #include <QUrl>
@@ -32,11 +35,17 @@ public:
     UiRegistry(const UiRegistry&) = delete;
     UiRegistry& operator=(const UiRegistry&) = delete;
 
-    /// 側欄「音樂庫」區的頁面（例：專輯、藝人），也可以用 Navigator 開。
+    /// 側欄的一頁，也可以用 Navigator 開；order 最小的是啟動時開的頁。側欄替每一頁畫一列，
+    /// 除非有同 id 的側欄區塊（addSidebarSection）：那時由區塊代替，核心不畫那一列。
     virtual void addSidebarPage(const UiContribution& page) = 0;
     /// 不在側欄的頁面（例：專輯詳細、播放清單），只用 Navigator 開。
     virtual void addPage(const UiContribution& page) = 0;
-    /// 側欄裡的一整個區塊（例：播放清單區）。
+    /// 上排分頁（例：訊號、設定）：也是頁面，用 Navigator 開，和其他頁面共用 id。
+    /// 「音樂」不登記，由主視窗殼自己畫；專輯、播放清單等其他頁面都屬於它。
+    /// 模組停下來（stop() 或 start() 丟例外）時核心收回它登記的分頁。
+    virtual void addTopTab(const UiContribution& tab) = 0;
+    /// 側欄裡的一整個區塊（例：播放清單區），高度用 implicitHeight。id 和某個側欄頁相同時
+    /// 代替那一頁的一列（例：音樂庫一頁有四列），選取狀態與換頁由區塊自己做。
     virtual void addSidebarSection(const UiContribution& section) = 0;
     /// 右側面板的頁籤（例：歌詞）。
     virtual void addPanel(const UiContribution& panel) = 0;
@@ -49,7 +58,7 @@ public:
     virtual void addOutputPanelSection(const UiContribution& section) = 0;
     /// 曲目右鍵選單的一段（例：「加入播放清單 ▸」）；元件收到的是被選取曲目的 TrackDragPayload。
     virtual void addTrackMenuSection(const UiContribution& section) = 0;
-    /// 主視窗工具列的常駐項目（例：搜尋框），在頁面自己的工具列左邊、
+    /// 主視窗上排的常駐項目（例：搜尋框），在分頁與輸出按鈕之間、
     /// 每一頁都看得到（全螢幕時不顯示）。項目元件用 implicitWidth 決定自己的寬度；
     /// 載入失敗時那一塊不出現（寫日誌）。title 不用、可以空白。
     virtual void addToolbarItem(const UiContribution& item) = 0;
@@ -62,6 +71,11 @@ public:
     /// 比對不分大小寫）交給 handler，不加入佇列；同一批一個 handler 呼叫一次。
     /// 拖進來的資料夾裡的檔案不分流（照舊只找音樂檔）。同一個副檔名以後登記的取代先登記的。
     virtual void addFileOpenHandler(const QStringList& extensions, FileOpenHandler handler) = 0;
+    /// 指令面板的一個指令。函式都在 UI 執行緒呼叫；模組停下來時核心收回，之後不再呼叫。
+    virtual void addCommand(UiCommand command) = 0;
+    /// 指令面板與打字即搜尋的結果來源。函式都在 UI 執行緒呼叫，回覆也要在 UI 執行緒；
+    /// 模組停下來時核心收回，之後不再呼叫，遲到的回覆丟掉。
+    virtual void addSearchProvider(SearchProvider provider) = 0;
 
 protected:
     UiRegistry() = default;

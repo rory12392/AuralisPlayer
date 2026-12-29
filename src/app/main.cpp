@@ -1,29 +1,34 @@
+#include "command_line.h"
 #include "gui.h"
 #include "library/migrator.h"
-#include "library/open_paths.h"
 #include "logging/logger.h"
 #include "modules/core_services.h"
 #include "modules/module_manager.h"
+#include "platform/playback_system_guard.h"
+#include "playback/playback_activity.h"
 #include "plugins/plugin_manager.h"
+#include "process_guard.h"
 #include "self_check.h"
 #include "settings/data_dir.h"
+#include "settings/low_interference_settings.h"
 #include "settings/ui_scale.h"
 #include "shell/plugins_controller.h"
 #include "single_instance.h"
+#include "smoothness_stats.h"
 #include "soak.h"
+#include "startup_error.h"
 #ifdef AURALIS_DEV_BUILD
 #include "offline_render.h"
 #endif
 
-#include <QCommandLineParser>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QLoggingCategory>
-#include <QRegularExpression>
 #include <QtPlugin>
 #include <QtQml/qqmlextensionplugin.h>
 
+#include <chrono>
 #include <cstdio>
 #include <memory>
 #include <optional>
@@ -40,16 +45,10 @@ void printTo(FILE* stream, const QByteArray& text) {
     std::fflush(stream);
 }
 
-/// --size 1600x900 → QSize；格式不對時回傳無效的 QSize。
-QSize parseSize(const QString& text) {
-    static const QRegularExpression pattern(QStringLiteral("^(\\d+)x(\\d+)$"));
-    const auto match = pattern.match(text);
-    return match.hasMatch() ? QSize(match.captured(1).toInt(), match.captured(2).toInt()) : QSize();
-}
-
 } // namespace
 
 int main(int argc, char* argv[]) {
+    const auto dllSearchError = auralis::app::restrictDllSearch();
     QElapsedTimer sinceStart;
     sinceStart.start();
     // 介面縮放（AC-19-4）要在建立 QGuiApplication 之前決定。資料夾照同樣的規則先決定
@@ -64,156 +63,24 @@ int main(int argc, char* argv[]) {
     QGuiApplication::setApplicationName(QStringLiteral("AuralisPlayer"));
     QGuiApplication::setApplicationVersion(QStringLiteral(AURALIS_VERSION));
 
-    QCommandLineParser parser;
-    parser.setApplicationDescription(QStringLiteral("AuralisPlayer 音樂播放器"));
-    parser.addHelpOption();
-    parser.addVersionOption();
-    const QCommandLineOption dataDirOption(QStringLiteral("data-dir"),
-                                           QStringLiteral("設定、資料庫與日誌的資料夾"),
-                                           QStringLiteral("資料夾"));
-    const QCommandLineOption selfCheckOption(
-        QStringLiteral("self-check"),
-        QStringLiteral("自我檢查：啟動核心與模組後輸出 JSON 並結束（必須搭配 --data-dir）"));
-    const QCommandLineOption probeOutputOption(
-        QStringLiteral("probe-output"),
-        QStringLiteral("搭配 --self-check：列出輸出裝置與獨占支援的格式（唯讀查詢，不開啟裝置）"));
-    const QCommandLineOption soakOption(
-        QStringLiteral("soak"),
-        QStringLiteral("搭配 --self-check：用 Capture 後端連續播放測試訊號這麼多秒，回報欠載次數"),
-        QStringLiteral("秒"));
-    const QCommandLineOption soakDsdOption(
-        QStringLiteral("soak-dsd"),
-        QStringLiteral("搭配 --soak：測試訊號加入 DSD64 曲目和 PCM 交替，經進階輸出模組註冊的 DSD "
-                       "包裝器播放（沒有註冊時略過，寫在結果的 dsd）"));
-    const QCommandLineOption soakFullscreenOption(
-        QStringLiteral("fullscreen"),
-        QStringLiteral(
-            "搭配 --soak：soak 期間開著主視窗的全螢幕頁（AC-17-5，沒有全螢幕頁時列進 errors）"));
-    const QCommandLineOption benchAlbumWallOption(
-        QStringLiteral("bench-albumwall"),
-        QStringLiteral(
-            "搭配 --self-check（AURALIS_DEV_UI=ON 的建置）：把資料夾加進音樂庫，開 library/albums "
-            "封面牆捲到底再回頂，量平均與最低 fps（門檻 50）"),
-        QStringLiteral("資料夾"));
-    const QCommandLineOption pageOption(QStringLiteral("page"),
-                                        QStringLiteral("啟動後開啟的頁面（頁面 id）"),
-                                        QStringLiteral("頁面"));
-    const QCommandLineOption screenshotOption(
-        QStringLiteral("screenshot"), QStringLiteral("截這個頁面後結束（shell 是主視窗本身）"),
-        QStringLiteral("頁面"));
-    const QCommandLineOption sizeOption(QStringLiteral("size"),
-                                        QStringLiteral("截圖的視窗大小，例：1600x900"),
-                                        QStringLiteral("寬x高"), QStringLiteral("1600x900"));
-    const QCommandLineOption themeOption(
-        QStringLiteral("theme"), QStringLiteral("這次執行的主題：void 或 paper（不存設定）"),
-        QStringLiteral("主題"));
-    const QCommandLineOption outOption(QStringLiteral("out"), QStringLiteral("截圖的輸出檔"),
-                                       QStringLiteral("檔案"));
-    parser.addOptions({dataDirOption, selfCheckOption, probeOutputOption, soakOption, soakDsdOption,
-                       soakFullscreenOption, benchAlbumWallOption, pageOption, screenshotOption,
-                       sizeOption, themeOption, outOption});
-#ifdef AURALIS_DEV_BUILD
-    // 離線算圖（AC-26-2）只有開發建置有；輸出檔沿用 --out
-    const auralis::app::OfflineRenderOptions renderOptions;
-    renderOptions.addTo(parser);
-#endif
-    parser.addPositionalArgument(
-        QStringLiteral("路徑"),
-        QStringLiteral("加到佇列並開始播放的音樂檔或資料夾（資料夾含子資料夾，.cue 展開成各軌）"),
-        QStringLiteral("[路徑…]"));
-    parser.process(app);
-
-    const bool selfCheck = parser.isSet(selfCheckOption);
-    if (selfCheck && !parser.isSet(dataDirOption)) {
-        printTo(stderr, QByteArrayLiteral("--self-check 必須明確指定 --data-dir <資料夾>\n"));
+    auto parsed =
+        auralis::app::parseCommandLine(QCoreApplication::arguments(), QDir::currentPath());
+    if (!parsed) {
+        printTo(stderr, parsed.error().message.toUtf8() + '\n');
         return 2;
     }
-    int soakSeconds = 0;
-    if (parser.isSet(soakOption)) {
-        bool valid = false;
-        soakSeconds = parser.value(soakOption).toInt(&valid);
-        if (!selfCheck || !valid || soakSeconds < auralis::app::kMinSoakSeconds) {
-            printTo(stderr, QStringLiteral("--soak 要搭配 --self-check，秒數至少 %1\n")
-                                .arg(auralis::app::kMinSoakSeconds)
-                                .toUtf8());
-            return 2;
-        }
-    }
-    if (parser.isSet(soakDsdOption) && soakSeconds == 0) {
-        printTo(stderr, QByteArrayLiteral("--soak-dsd 要搭配 --soak <秒>\n"));
-        return 2;
-    }
-    const bool soakFullscreen = parser.isSet(soakFullscreenOption);
-    if (soakFullscreen && (soakSeconds == 0 || parser.isSet(benchAlbumWallOption))) {
-        printTo(stderr, QByteArrayLiteral(
-                            "--fullscreen 要搭配 --soak <秒>，不能和 --bench-albumwall 同時用\n"));
-        return 2;
-    }
-    auralis::app::GuiOptions gui;
-    gui.page = parser.value(pageOption);
+    auralis::app::CommandLine& commandLine = parsed.value();
+    auralis::app::GuiOptions& gui = commandLine.gui;
     QJsonObject albumWall;
-    if (parser.isSet(benchAlbumWallOption)) {
-#ifdef AURALIS_DEV_UI
-        if (!selfCheck) {
-            printTo(stderr, QByteArrayLiteral("--bench-albumwall 要搭配 --self-check\n"));
-            return 2;
-        }
-        gui.benchAlbumWall =
-            QDir::toNativeSeparators(QDir(parser.value(benchAlbumWallOption)).absolutePath());
+    if (!gui.benchAlbumWall.isEmpty()) {
         gui.benchResult = &albumWall;
-        gui.page = QStringLiteral("library/albums");
-        gui.size = parseSize(parser.value(sizeOption));
-#else
-        printTo(stderr,
-                QByteArrayLiteral(
-                    "--bench-albumwall 只有 AURALIS_DEV_UI=ON 的建置有（windows-debug）\n"));
-        return 2;
-#endif
     }
-    if (parser.isSet(screenshotOption)) {
-        gui.screenshotPage = parser.value(screenshotOption);
-        gui.size = parseSize(parser.value(sizeOption));
-        gui.outPath = parser.value(outOption);
-        if (!gui.size.isValid() || gui.outPath.isEmpty()) {
-            printTo(stderr,
-                    QByteArrayLiteral("--screenshot 需要 --out <檔案>，--size 要像 1600x900\n"));
-            return 2;
-        }
-    }
-    if (parser.isSet(themeOption)) {
-        gui.theme = parser.value(themeOption);
-        if (gui.theme != QLatin1String("void") && gui.theme != QLatin1String("paper")) {
-            printTo(stderr, QByteArrayLiteral("--theme 只能是 void 或 paper\n"));
-            return 2;
-        }
-    }
-    // 命令列的檔案與資料夾（AC-11-5）：選項與選項的值已由 parser 拿掉，剩下的才是路徑。
-    // 相對路徑以這裡的目前資料夾為準（交給另一個執行個體時，它的目前資料夾不同）
-    const QString workingDir = QDir::currentPath();
-    for (const QString& argument : parser.positionalArguments()) {
-        gui.paths.append(auralis::core::absoluteUserPath(argument, workingDir));
+    QJsonObject smoothness;
+    if (!gui.smoothness.library.isEmpty()) {
+        gui.benchResult = &smoothness;
     }
 
-#ifdef AURALIS_DEV_BUILD
-    std::optional<auralis::app::OfflineRenderRequest> render;
-    if (renderOptions.requested(parser)) {
-        auto request = renderOptions.read(parser, parser.value(outOption), workingDir);
-        if (request && (selfCheck || !gui.screenshotPage.isEmpty() || !gui.paths.isEmpty())) {
-            request = auralis::Error{
-                QStringLiteral("--render 不能和 --self-check、--screenshot 或要播放的路徑同時用"),
-                0, QStringLiteral("main")};
-        }
-        if (!request) {
-            printTo(stderr, request.error().message.toUtf8() + '\n');
-            return auralis::app::kRenderRejected;
-        }
-        render = request.value();
-    }
-#else
-    const bool render = false;
-#endif
-
-    const auto inputs = auralis::core::currentDataDirInputs(parser.value(dataDirOption));
+    const auto inputs = auralis::core::currentDataDirInputs(commandLine.dataDir);
     const auto dataDir = auralis::core::resolveDataDir(inputs);
     if (!dataDir) {
         printTo(stderr, dataDir.error().message.toUtf8() + '\n');
@@ -227,7 +94,7 @@ int main(int argc, char* argv[]) {
     // 單一執行個體（AC-11-5）：同一個資料夾已有開著的視窗時，把路徑交給它就結束，
     // 不碰設定、資料庫與日誌。自我檢查與截圖是一次性的測試模式，不參與
     std::unique_ptr<auralis::app::SingleInstance> instance;
-    if (!selfCheck && gui.screenshotPage.isEmpty() && !render) {
+    if (!commandLine.oneShot()) {
         instance = std::make_unique<auralis::app::SingleInstance>(dataDir.value());
         if (!instance->isPrimary()) {
             if (instance->forward(gui.paths)) {
@@ -247,14 +114,24 @@ int main(int argc, char* argv[]) {
     }
     qCInfo(lcApp).noquote() << "啟動 AuralisPlayer" << AURALIS_VERSION << "資料夾："
                             << dataDir.value();
+    if (dllSearchError != 0) {
+        qCWarning(lcApp) << "無法限制 DLL 的搜尋位置，錯誤碼" << dllSearchError;
+    }
 
     // 升級失敗（已還原備份）時不帶著半套 schema 啟動
     const QString databasePath = dataDir.value() + QStringLiteral("/library.db");
     const auto schema = auralis::core::migrateDatabase(databasePath);
-    if (!schema && !selfCheck) {
+    if (!schema && !commandLine.selfCheck) {
         qCCritical(lcApp).noquote() << schema.error().message;
         printTo(stderr, schema.error().message.toUtf8() + '\n');
+        // 等日誌寫完、訊息框開著時不佔住執行個體：否則再開一次程式只會把路徑交給這裡，什麼都看不到
+        instance.reset();
         auralis::core::uninstallFileLogger();
+        if (!commandLine.oneShot()) {
+            auralis::app::showStartupError(auralis::app::databaseErrorText(
+                schema, databasePath, auralis::core::builtinMigrations().back().version,
+                logPath.value()));
+        }
         return 2;
     }
 
@@ -271,46 +148,76 @@ int main(int argc, char* argv[]) {
             dataDir.value(), settingsPath, QStringLiteral(AURALIS_VERSION),
             auralis::core::officialPlugins(),
             QCoreApplication::applicationDirPath() + QStringLiteral("/plugins"));
+        // 一次性模式遇到同一個資料夾開著的主程式：它的當掉標記與待辦都不能動（P-135）
+        if (!instance && auralis::app::SingleInstance::hasPrimary(dataDir.value())) {
+            plugins.setObserveOnly();
+        }
         plugins.loadAll(services.plugins);
-        // 第三方外掛的當掉偵測（AC-25-3，T-177）：模組啟動完才算初始化完成；播放中時記下
-        // 使用中的第三方外掛（UI 執行緒依播放狀態寫標記，即時回呼不做 I/O）
+        // 第三方外掛的當掉偵測（AC-25-3，T-177）：模組啟動完才算初始化完成；引擎可能在用外掛時
+        // 記下使用中的第三方外掛（在 UI 執行緒寫好標記才開始播放，即時回呼不做 I/O；T-216）
         services.modulesStarted = [&plugins] {
             plugins.modulesStarted();
         };
         const QObject crashWatch;
-        QObject::connect(&services.playback, &auralis::PlaybackService::stateChanged, &crashWatch,
-                         [&plugins](auralis::PlaybackService::State state) {
-                             plugins.setPlaying(state == auralis::PlaybackService::State::Playing);
+        QObject::connect(&services.playback,
+                         &auralis::core::PlaybackServiceImpl::engineInUseChanged, &crashWatch,
+                         [&plugins](bool inUse) { plugins.setPlaying(inUse); });
+        // 登出時把日誌寫完，有時限才不會拖住登出。這裡比 Qt 先收到通知，到這時才接上
+        // aboutToQuit，就排在播放紀錄與視窗狀態存檔的後面；Qt 只發一次，所以只等一次
+        auralis::app::SessionEndFilter sessionEnd([&plugins, &app, &crashWatch] {
+            plugins.sessionEnding();
+            QObject::connect(&app, &QCoreApplication::aboutToQuit, &crashWatch,
+                             [] { auralis::core::flushFileLogger(std::chrono::seconds(2)); });
+        });
+        app.installNativeEventFilter(&sessionEnd);
+        // 記下選到的輸出；自動測試也靠它確認不是真的裝置（T-204）
+        QObject::connect(&services.playback, &auralis::PlaybackService::outputPathChanging,
+                         &crashWatch, [&services] {
+                             const auto choice = services.playback.outputChoice();
+                             qCInfo(lcApp).noquote()
+                                 << "輸出路徑：" << choice.backend << choice.deviceId;
                          });
         // 設定頁的「外掛」分區（QML 單例 Plugins）用同一份外掛管理（T-104）
         auralis::ui::PluginsController pluginsUi(auralis::ui::PluginsBackend::from(plugins),
                                                  &services.dialogs);
         auralis::ui::PluginsController::setInstance(&pluginsUi);
         auralis::core::ModuleManager modules(services, settingsPath);
+        // 播放時的省電節流、防睡眠與優先權（AC-32-4）；一般啟動時才跟著播放套用，
+        // 自我檢查只當場試一次，截圖與離線算圖不套用。播放負載量測和一般啟動相同
+        auralis::core::LowInterferenceSettings lowInterference(settingsPath);
+        const auralis::core::PlaybackActivity systemActivity(
+            services.playback, auralis::core::PlaybackSystemGuard::kReleaseDelay);
+        auralis::core::PlaybackSystemGuard systemGuard(auralis::core::createSystemPowerApi());
+        gui.lowInterference = &lowInterference;
+        if (commandLine.followsPlayback()) {
+            systemGuard.follow(lowInterference, systemActivity);
+            gui.systemGuard = &systemGuard;
+            gui.systemActivity = &systemActivity;
+        }
 
 #ifdef AURALIS_DEV_BUILD
-        if (render) {
-            exitCode = auralis::app::runOfflineRender(*render, services, modules, dataDir.value(),
-                                                      settingsPath);
+        if (commandLine.render) {
+            exitCode = auralis::app::runOfflineRender(*commandLine.render, services, modules,
+                                                      dataDir.value(), settingsPath);
         } else
 #endif
-            if (selfCheck) {
-            // 封面牆量測要開主視窗：runGui 建好視窗後才啟動模組，量完結束事件迴圈
+            if (commandLine.selfCheck) {
+            // 封面牆與流暢度量測要開主視窗：runGui 建好視窗後才啟動模組，量完結束事件迴圈
             // --soak --fullscreen 也要開主視窗：soak 在 runGui 裡的另一條執行緒跑（DSD 經進階輸出
             // 模組註冊的包裝器，模組在 runGui 裡才啟動，所以跑的時候才取）
             int benchExit = 0;
             std::optional<auralis::app::SoakResult> soak;
             QString fullscreenError;
             auralis::app::FullscreenSoakWatch fullscreenWatch;
-            if (soakFullscreen) {
+            if (commandLine.soakFullscreen) {
                 gui.fullscreenSoak = [&] {
-                    soak = auralis::app::runSoak(soakSeconds, parser.isSet(soakDsdOption),
+                    soak = auralis::app::runSoak(commandLine.soakSeconds, commandLine.soakDsd,
                                                  services.outputs.dsdSink(), &fullscreenWatch.stop);
                 };
                 gui.fullscreenError = &fullscreenError;
                 gui.fullscreenWatch = &fullscreenWatch;
                 benchExit = auralis::app::runGui(gui, services, modules, settingsPath, sinceStart);
-            } else if (gui.benchAlbumWall.isEmpty()) {
+            } else if (gui.benchResult == nullptr) {
                 modules.startAll();
             } else {
                 benchExit = auralis::app::runGui(gui, services, modules, settingsPath, sinceStart);
@@ -326,24 +233,26 @@ int main(int argc, char* argv[]) {
                 report.errors << schema.error().message;
             }
             auralis::app::collectModuleErrors(report);
-            if (parser.isSet(probeOutputOption)) {
+            report.lowInterference =
+                auralis::app::lowInterferenceJson(lowInterference, systemGuard);
+            if (commandLine.probeOutput) {
                 report.outputs = auralis::app::probeOutputs(services.outputs);
             }
-            if (soakSeconds > 0 && !soakFullscreen) {
+            if (commandLine.soakSeconds > 0 && !commandLine.soakFullscreen) {
                 // DSD 經進階輸出模組註冊的包裝器（主程式不 include 模組）
-                soak = auralis::app::runSoak(soakSeconds, parser.isSet(soakDsdOption),
+                soak = auralis::app::runSoak(commandLine.soakSeconds, commandLine.soakDsd,
                                              services.outputs.dsdSink());
             }
             if (!fullscreenError.isEmpty()) {
                 report.errors << fullscreenError;
             } else if (soak) {
                 report.soak = auralis::app::soakJson(*soak);
-                if (soakFullscreen) {
+                if (commandLine.soakFullscreen) {
                     report.soak->insert(QStringLiteral("fullscreen"), true);
                     report.errors << fullscreenWatch.interruptions;
                 }
                 report.errors << auralis::app::soakErrors(*soak);
-            } else if (soakFullscreen) {
+            } else if (commandLine.soakFullscreen) {
                 report.errors << QStringLiteral("--fullscreen：主視窗結束碼 %1，沒有跑完長時間播放")
                                      .arg(benchExit);
             }
@@ -357,6 +266,14 @@ int main(int argc, char* argv[]) {
                 report.errors << auralis::app::albumWallErrors(albumWall);
                 printTo(stderr, auralis::app::albumWallSummary(albumWall).toUtf8() + '\n');
             }
+            if (!gui.smoothness.library.isEmpty()) {
+                if (smoothness.isEmpty()) {
+                    smoothness.insert(QStringLiteral("error"),
+                                      QStringLiteral("主視窗結束碼 %1，沒有量完").arg(benchExit));
+                }
+                report.smoothness = smoothness;
+                report.errors << auralis::app::smoothnessErrors(smoothness);
+            }
             printTo(stdout, auralis::app::toJson(report));
             exitCode = report.errors.isEmpty() ? 0 : 1;
         } else {
@@ -368,11 +285,13 @@ int main(int argc, char* argv[]) {
             exitCode = auralis::app::runGui(gui, services, modules, settingsPath, sinceStart);
         }
         modules.stopAll();
-        // 正常結束：播放中標記不留到下次（停在播放中就關程式時不會有停止的訊號）
+        // 正常結束：播放中標記不留到下次（stopAll 停播放時已經刪過，刪不掉的在這裡再試）
         plugins.setPlaying(false);
     }
 
     qCInfo(lcApp) << "結束，結束碼" << exitCode;
+    // 硬碟忙時等日誌寫完可能要好幾秒：資料庫、設定與外掛都收好了，先讓再開一次的程式可以啟動
+    instance.reset();
     auralis::core::uninstallFileLogger();
     return exitCode;
 }

@@ -57,6 +57,13 @@ Item {
             pageLoader.forceActiveFocus()
         }
 
+        // 設定頁一次只顯示一個分區（T-233）：先在左邊清單切過去
+        function showSection(id) {
+            waitForPolish(root.Window.window)
+            mouseClick(item("settingsNav-" + id))
+            compare(pageLoader.item.currentSection, id)
+        }
+
         function init() {
             // 移除上一個測試加入的資料夾
             for (const folder of Library.folders) {
@@ -86,7 +93,12 @@ Item {
             Dialogs.respond(root.pending.id, [path])
 
             // AC-08-1：加入後在背景掃描，同一個位置換成掃描進度
-            compare(title.text, "正在掃描 " + path)
+            compare(title.text, "正在掃描")
+            // 路徑自己一行、等寬字，放不下時中間截斷（T-243）
+            const pathLine = item("welcomePath")
+            compare(pathLine.text, path)
+            compare(pathLine.elide, Text.ElideMiddle)
+            compare(pathLine.font.family, Theme.monoSmall.family)
             verify(item("welcomeProgress").visible)
             verify(item("welcomeContinue").visible)
 
@@ -125,6 +137,7 @@ Item {
             // 外觀：主題的 SegmentedControl 用方向鍵切換（AC-19-2，寫進 ui/theme）
             const original = ThemeController.mode
             const control = item("themeControl")
+            showSection("appearance")
             tabTo(control)
             const modes = ["system", "void", "paper"]
             const before = modes.indexOf(ThemeController.mode)
@@ -134,6 +147,7 @@ Item {
             ThemeController.mode = original
 
             // 掃描報告：沒有問題時寫「所有檔案都讀取成功。」，只有「關閉」
+            showSection("library")
             tabTo(item("settingsReport"))
             keyClick(Qt.Key_Return)
             const dialog = item("scanReportDialog")
@@ -162,15 +176,19 @@ Item {
             // 正常的照內容高度出現；載不到的只有那一塊顯示錯誤區塊，其他分區照常
             load("SettingsPage")
             const ok = item("settingsSection-test/ok")
+            showSection("test/ok")
             tryVerify(() => ok.item !== null)
             compare(ok.height, ok.item.implicitHeight)
             verify(findChild(ok.item, "fixtureCheckbox") !== null)
             const broken = item("settingsSection-test/broken")
+            showSection("test/broken")
             // PageArea 的錯誤區塊（有 retry 訊號的那個子項目）
             const error = Array.from(broken.children).find(c => typeof c.retry === "function")
             verify(error !== undefined)
             tryVerify(() => error.visible)
+            showSection("appearance")
             verify(item("themeControl").visible)
+            showSection("library")
             verify(item("settingsAddFolder").visible)
         }
     }

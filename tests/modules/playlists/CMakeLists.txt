@@ -5,6 +5,8 @@ add_executable(auralis_pl_tests
     # 播放清單儲存與單例 Playlists 的 C++ 部分（T-50）
     test_playlist_store.cpp
     test_playlists_controller.cpp
+    # 搜尋提供者（T-237）：經模組登記與核心的 SearchHub，所以連結模組本身（帶進 Auralis.Pl 外掛）
+    test_playlist_search.cpp
     # 播放清單頁的曲目清單（T-55）：用介面測試的假播放服務
     test_playlist_tracks.cpp
     # 匯入 m3u／m3u8／pls（T-51）：回歸樣本在 tests/fixtures/playlists-public（合成，T-100）；
@@ -28,8 +30,8 @@ add_executable(auralis_pl_tests
     ../../utf8.manifest
 )
 find_package(Qt6 REQUIRED COMPONENTS Test)
-target_link_libraries(auralis_pl_tests PRIVATE auralis_core auralis_mod_playlists_qml
-    Catch2::Catch2WithMain Qt6::Test)
+target_link_libraries(auralis_pl_tests PRIVATE auralis_core auralis_mod_playlists
+    auralis_mod_playlists_qml Catch2::Catch2WithMain Qt6::Test)
 target_include_directories(auralis_pl_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/src/modules/playlists
     ${PROJECT_SOURCE_DIR}/src/core

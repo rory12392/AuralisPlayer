@@ -3,6 +3,7 @@
 #include "engine_helpers.h"
 #include "fake_rate_converter.h"
 #include "fake_wasapi.h"
+#include "remodulate_fixture.h"
 #include "signal_writer.h"
 
 #include "audio/wasapi_backend.h"
@@ -227,6 +228,29 @@ TEST_CASE("AC-20-6：經取樣率轉換器時，解碼執行緒的 process 路�
     g_watchedThread = 0;
     engine.stop();
     CHECK(converter->drainCalls >= 1);
+    CHECK(g_watchedAllocations.load() == 0);
+}
+
+TEST_CASE("AC-31-3：DSD 重新調變時，解碼執行緒（含曲尾 drain）與音訊執行緒都不配置記憶體") {
+    const bool audioThread = GENERATE(false, true);
+    CAPTURE(audioThread);
+    auralis::test::RemodulateRig rig;
+    rig.chain.add(std::make_shared<HalfGainFactory>(), 200);
+    rig.engine->setVolume(70);
+    REQUIRE(rig.play(auralis::test::dsdOutputFormat(2822400),
+                     auralis::test::randomDsdBytes(qsizetype{88200} * 3))
+                .hasValue());
+    const unsigned long caller = GetCurrentThreadId();
+    REQUIRE(rig.waitFor([&] {
+        return rig.converter->thread != caller && rig.backend.capture().audioThreadId() != 0;
+    }));
+    g_watchedAllocations = 0;
+    g_watchedThread =
+        audioThread ? rig.backend.capture().audioThreadId() : rig.converter->thread.load();
+    REQUIRE(rig.waitFor([&] { return rig.engine->isFinished(); }));
+    g_watchedThread = 0;
+    rig.engine->stop();
+    CHECK(rig.converter->drainCalls >= 1);
     CHECK(g_watchedAllocations.load() == 0);
 }
 

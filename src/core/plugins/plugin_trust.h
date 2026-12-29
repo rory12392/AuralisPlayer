@@ -12,10 +12,27 @@ namespace auralis::core {
 /// 外掛資料夾的檔案清單：相對路徑（/ 分隔）→ SHA-256（小寫十六進位）。
 using PluginFileHashes = QMap<QString, QByteArray>;
 
-/// 算外掛資料夾裡每個檔案的 SHA-256（含子資料夾；名稱 . 開頭的檔案與資料夾不算）。
-/// 碰到符號連結或 junction 時回錯（連結的另一邊不在確認範圍內）；檔案太多、資料夾太深也回錯。
+/// 外掛檔案的大小上限（P-144）：單檔 256 MiB、第三方外掛整個資料夾 1 GiB。
+constexpr qint64 kMaxPluginFileBytes = 256LL * 1024 * 1024;
+constexpr qint64 kMaxPluginFolderBytes = 1024LL * 1024 * 1024;
+
+/// 確認與匯入用的上限。程式一律用預設值；測試給小的值，不必真的讀寫 1 GiB。
+struct PluginSizeLimits {
+    qint64 fileBytes = kMaxPluginFileBytes;
+    qint64 folderBytes = kMaxPluginFolderBytes;
+};
+
+/// 算外掛資料夾裡每個檔案的 SHA-256（含子資料夾；名稱 . 開頭的資料夾不算，外掛執行時在那裡寫檔；
+/// . 開頭的檔案照算，因為根目錄在 DLL 搜尋目錄內，P-141）。
+/// 碰到符號連結或 junction 時回錯（連結的另一邊不在確認範圍內）；檔案太多、資料夾太深、
+/// 超過大小上限也回錯，而且先看過全部檔案的大小才開始讀內容。
 /// 只讀檔，不執行任何東西。
-Result<PluginFileHashes> hashPluginFolder(const QString& folder);
+Result<PluginFileHashes> hashPluginFolder(const QString& folder,
+                                          const PluginSizeLimits& limits = {});
+
+/// 清單裡 name 的雜湊。NTFS 不分大小寫，plugin.json 寫的檔名可以和實際檔名只差大小寫
+/// （清單的鍵是實際檔名，照原樣保存）；有完全相同的名稱時以它為準。找不到時是空的。
+QByteArray hashOfFileName(const PluginFileHashes& files, const QString& name);
 
 /// trust.json 讀出來的樣子。
 struct PluginTrust {

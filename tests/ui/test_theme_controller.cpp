@@ -5,11 +5,15 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <QElapsedTimer>
+#include <QGlyphRun>
 #include <QGuiApplication>
+#include <QRawFont>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QStyleHints>
 #include <QTemporaryDir>
+#include <QTextLayout>
+#include <QtEndian>
 
 #include <windows.h>
 
@@ -228,7 +232,7 @@ std::pair<double, double> lightnessSaturation(quint32 rgb) {
 
 TEST_CASE("AC-17-6：淺色全螢幕底色＝封面主色提亮（明度 ≥ 0.92、飽和度 ≤ 0.30）；極端顏色") {
     // 沒有封面：Paper 的 bg
-    CHECK(ThemeController::lightBackdropRgb(std::nullopt) == 0xf4f2eeu);
+    CHECK(ThemeController::lightBackdropRgb(std::nullopt) == 0xf2f2f0u);
     // 純黑 → 灰（明度 0.92，飽和度 0）
     CHECK(ThemeController::lightBackdropRgb(0x000000) == 0xebebebu);
     // 純白：已經夠亮，照原樣
@@ -239,19 +243,19 @@ TEST_CASE("AC-17-6：淺色全螢幕底色＝封面主色提亮（明度 ≥ 0.9
     // QML 的入口：顏色字串或數字；空白、undefined 是沒有封面
     SettingsFile settings;
     ThemeController theme(settings.path(), nullptr, [] { return true; });
-    CHECK(theme.lightBackdrop(QVariant()) == QColor(0xf4f2ee));
-    CHECK(theme.lightBackdrop(QString()) == QColor(0xf4f2ee));
+    CHECK(theme.lightBackdrop(QVariant()) == QColor(0xf2f2f0));
+    CHECK(theme.lightBackdrop(QString()) == QColor(0xf2f2f0));
     CHECK(theme.lightBackdrop(QStringLiteral("#ff0000")) == QColor(0xf1e4e4));
     CHECK(theme.lightBackdrop(QColor(0, 0, 0)) == QColor(0xebebeb));
 }
 
 TEST_CASE("AC-17-6：任何輸入色提亮後，Paper 的 ink、inkMuted、amber、signal 對比 ≥ 4.5:1") {
     // DESIGN §2.2 Paper 的值
-    constexpr quint32 kInk = 0x0a0a0a;
-    constexpr quint32 kInkMuted = 0x57534c;
+    constexpr quint32 kInk = 0x101012;
+    constexpr quint32 kInkMuted = 0x5a5a60;
     constexpr quint32 kAmber = 0x8f5810;
     constexpr quint32 kSignal = 0xb3261e;
-    constexpr quint32 kLineStrong = 0x7a756c;
+    constexpr quint32 kLineStrong = 0x707074;
     QList<quint32> inputs{0xffffff, 0x000000, 0xff0000, 0x0000ff, 0x4040ff, 0x808080};
     for (quint32 r = 0; r < 256; r += 17) {
         for (quint32 g = 0; g < 256; g += 17) {
@@ -300,20 +304,70 @@ TEST_CASE("主題：減少動畫跟著 Windows「顯示動畫」設定，WM_SETT
     (void)ThemeController::systemAnimationEnabled();
 }
 
-TEST_CASE("主題：字型 token 保留退回順序的字族清單，字級與字重照指定") {
+TEST_CASE("AC-37-2：兩套附帶字型載入成功，三族的退回順序、字級與字重照指定") {
     SettingsFile settings;
+    // 可變字型另外列出各字重的名稱（JetBrains Mono Thin…），所以只查有沒有
     const QStringList loaded = auralis::ui::loadBundledFonts();
-    CHECK(loaded.contains(QStringLiteral("Jost")));
-    CHECK(loaded.contains(QStringLiteral("IBM Plex Mono")));
+    CHECK(loaded.contains(QStringLiteral("Michroma")));
+    CHECK(loaded.contains(QStringLiteral("JetBrains Mono")));
 
     ThemeController theme(settings.path(), nullptr, [] { return true; });
-    const QFont label = theme.makeFont(false, 12, 500, 1.5, true);
+    CHECK(theme.makeFont(ThemeController::HeadingFont, 20, 400).families() ==
+          QStringList{"Michroma", "Microsoft JhengHei UI", "Yu Gothic UI", "Segoe UI"});
+    CHECK(theme.makeFont(ThemeController::SansFont, 14, 300).families() ==
+          QStringList{"Segoe UI", "Microsoft JhengHei UI", "Yu Gothic UI"});
+    const QFont label = theme.makeFont(ThemeController::MonoFont, 11, 500, 1.32, true);
     CHECK(label.families() ==
-          QStringList{"Jost", "Microsoft JhengHei UI", "Yu Gothic UI", "Segoe UI"});
-    CHECK(label.pixelSize() == 12);
+          QStringList{"JetBrains Mono", "Microsoft JhengHei UI", "Yu Gothic UI", "Consolas"});
+    CHECK(label.pixelSize() == 11);
     CHECK(label.weight() == QFont::Medium);
     CHECK(label.capitalization() == QFont::AllUppercase);
-    CHECK(theme.makeFont(true, 15, 400).families().first() == QStringLiteral("IBM Plex Mono"));
+}
+
+namespace {
+
+/// 實際排版 text 用到的字型：「<字族> <字重>」。字重讀字型檔的 OS/2 表，不是要求的值。
+QStringList usedFonts(const QFont& font, const QString& text) {
+    QTextLayout layout(text, font);
+    layout.beginLayout();
+    layout.createLine();
+    layout.endLayout();
+    QStringList used;
+    for (const QGlyphRun& run : layout.glyphRuns()) {
+        const QRawFont raw = run.rawFont();
+        const QByteArray os2 = raw.fontTable("OS/2");
+        const int weight = os2.size() > 5 ? qFromBigEndian<quint16>(os2.constData() + 4) : 0;
+        used << QStringLiteral("%1 %2").arg(raw.familyName()).arg(weight);
+    }
+    used.removeDuplicates();
+    return used;
+}
+
+} // namespace
+
+TEST_CASE("AC-37-2：實際排版選到的字型：內文是細體，標題與等寬用附帶字型、中文退回系統字") {
+    SettingsFile settings;
+    auralis::ui::loadBundledFonts();
+    ThemeController theme(settings.path(), nullptr, [] { return true; });
+    const auto used = [&](ThemeController::FontRole role, int weight, const QString& text) {
+        const QString fonts = usedFonts(theme.makeFont(role, 14, weight), text).join(u'|');
+        WARN(text.toStdString() << " " << weight << " → " << fonts.toStdString());
+        return fonts;
+    };
+    const QString latin = QStringLiteral("Album 96");
+    const QString chinese = QStringLiteral("音樂");
+    const QString light = used(ThemeController::SansFont, 300, latin);
+    CHECK(light.startsWith(QStringLiteral("Segoe UI")));
+    CHECK(light != used(ThemeController::SansFont, 400, latin));
+    const QString lightChinese = used(ThemeController::SansFont, 300, chinese);
+    CHECK(lightChinese.startsWith(QStringLiteral("Microsoft JhengHei UI")));
+    CHECK(lightChinese != used(ThemeController::SansFont, 400, chinese));
+    CHECK(used(ThemeController::HeadingFont, 400, latin).startsWith(QStringLiteral("Michroma")));
+    CHECK(used(ThemeController::MonoFont, 400, latin).startsWith(QStringLiteral("JetBrains Mono")));
+    CHECK(used(ThemeController::HeadingFont, 400, chinese)
+              .startsWith(QStringLiteral("Microsoft JhengHei UI")));
+    CHECK(used(ThemeController::MonoFont, 400, chinese)
+              .startsWith(QStringLiteral("Microsoft JhengHei UI")));
 }
 
 TEST_CASE("主視窗：大小、位置與面板開合存進 settings.ini，截圖模式不存") {

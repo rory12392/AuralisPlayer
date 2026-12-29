@@ -106,6 +106,34 @@ TEST_CASE("AC-10-7：舊的頁面 id 是別名，library 的 tab 參數開到對
     CHECK_FALSE(tabs.isLibraryPage(QStringLiteral("settings")));
 }
 
+TEST_CASE("AC-37-1：分頁跟著目前的頁面，返回時回到當時的那一頁（T-232）") {
+    ensureApp();
+    LibraryTabs tabs(nullptr);
+    tabs.setTab(QStringLiteral("folders"));
+    const QString library = QStringLiteral("library");
+    const QVariantMap artists{{QStringLiteral("tab"), QStringLiteral("artists")}};
+    const QVariantMap tracks{{QStringLiteral("tab"), QStringLiteral("tracks")}};
+    const QVariantMap playlist{{QStringLiteral("id"), 1}};
+
+    // 啟動時開的 library 沒帶 tab：照上次的分頁
+    CHECK(tabs.follow(library, {}) == QStringLiteral("folders"));
+    CHECK(tabs.follow(library, artists) == QStringLiteral("artists"));
+    CHECK(tabs.follow(library, artists) == QStringLiteral("artists")); // 重複呼叫沒有作用
+    CHECK(tabs.follow(QStringLiteral("playlist"), playlist).isEmpty());
+    CHECK(tabs.tab() == QStringLiteral("artists")); // 離開音樂庫時不動
+    CHECK(tabs.follow(library, tracks) == QStringLiteral("tracks"));
+
+    // 一路返回
+    CHECK(tabs.follow(QStringLiteral("playlist"), playlist).isEmpty());
+    CHECK(tabs.follow(library, artists) == QStringLiteral("artists"));
+    CHECK(tabs.follow(library, {}) == QStringLiteral("folders"));
+
+    // 不是返回、也沒帶 tab：照上次的分頁
+    CHECK(tabs.follow(QStringLiteral("library/tracks"), {}) == QStringLiteral("tracks"));
+    CHECK(tabs.follow(QStringLiteral("library/album"), {{QStringLiteral("albumId"), 1}}).isEmpty());
+    CHECK(tabs.follow(library, {}) == QStringLiteral("tracks"));
+}
+
 TEST_CASE("AC-10-7：專輯分頁的捲動位置記一次、取一次（專輯詳細頁返回時用）") {
     ensureApp();
     LibraryTabs tabs(nullptr);
@@ -113,4 +141,15 @@ TEST_CASE("AC-10-7：專輯分頁的捲動位置記一次、取一次（專輯�
     tabs.setAlbumsScroll(480.0);
     CHECK(tabs.takeAlbumsScroll() == 480.0);
     CHECK(tabs.takeAlbumsScroll() < 0); // 取過就清掉
+}
+
+TEST_CASE("AC-10-7：同一次「前往藝人」只套用一次，沒帶 request 的每次都套用（T-205）") {
+    ensureApp();
+    LibraryTabs tabs(nullptr);
+    CHECK(tabs.takeArtistRequest(QVariant(1.0)));
+    CHECK_FALSE(tabs.takeArtistRequest(QVariant(1.0)));
+    CHECK(tabs.takeArtistRequest(QVariant(2.0)));
+    CHECK(tabs.takeArtistRequest(QVariant()));
+    CHECK(tabs.takeArtistRequest(QVariant()));
+    CHECK_FALSE(tabs.takeArtistRequest(QVariant(2.0)));
 }

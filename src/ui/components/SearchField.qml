@@ -82,7 +82,7 @@ T.TextField {
             elide: Text.ElideRight
             anchors.verticalCenter: parent.verticalCenter
             text: control.placeholderText
-            font: Theme.body
+            font: Theme.bodyMedium
             color: Theme.inkMuted
         }
 

@@ -1,6 +1,9 @@
 #include "artists_controller.h"
 
 #include "albums_controller.h"
+#include "track_text.h"
+
+#include <auralis/playback_service.h>
 
 #include <QJSEngine>
 
@@ -10,8 +13,9 @@ namespace {
 ArtistsController* g_instance = nullptr;
 } // namespace
 
-ArtistsController::ArtistsController(AlbumsController& albums, QObject* parent)
-    : QObject(parent), m_source(albums) {
+ArtistsController::ArtistsController(AlbumsController& albums, PlaybackService& playback,
+                                     QObject* parent)
+    : QObject(parent), m_source(albums), m_playback(playback) {
     connect(&m_source, &AlbumsController::libraryChanged, this, &ArtistsController::rebuild);
     connect(&m_source, &AlbumsController::sortChanged, this, &ArtistsController::applySelection);
     connect(&m_source, &AlbumsController::changed, this, &ArtistsController::changed);
@@ -128,6 +132,51 @@ bool ArtistsController::playAlbum(int row, int from) {
         return false;
     }
     return m_source.playEntry(m_albums.album(row), from);
+}
+
+int ArtistsController::trackCount() const {
+    int count = 0;
+    for (int row = 0; row < m_albums.rowCount(); ++row) {
+        count += static_cast<int>(m_albums.album(row).tracks.size());
+    }
+    return count;
+}
+
+QString ArtistsController::summaryText() const {
+    qint64 durationMs = 0;
+    for (int row = 0; row < m_albums.rowCount(); ++row) {
+        durationMs += m_albums.album(row).durationMs;
+    }
+    // 段與段之間用全形空格，同專輯詳細頁
+    return QStringList{tr("%1 張專輯").arg(count()), tr("%1 首").arg(trackCount()),
+                       durationText(durationMs)}
+        .join(QChar(0x3000));
+}
+
+QList<TrackRef> ArtistsController::allTracks() const {
+    QList<TrackRef> tracks;
+    for (int row = 0; row < m_albums.rowCount(); ++row) {
+        for (const TrackInfo& track : m_albums.album(row).tracks) {
+            tracks.append(track.ref);
+        }
+    }
+    return tracks;
+}
+
+bool ArtistsController::playAll() {
+    const QList<TrackRef> tracks = allTracks();
+    if (!tracks.isEmpty()) {
+        m_playback.playFrom(tracks, 0);
+    }
+    return !tracks.isEmpty();
+}
+
+bool ArtistsController::enqueueAll() {
+    const QList<TrackRef> tracks = allTracks();
+    if (!tracks.isEmpty()) {
+        m_playback.enqueueLast(tracks);
+    }
+    return !tracks.isEmpty();
 }
 
 qint64 ArtistsController::albumIdAt(int row) const {

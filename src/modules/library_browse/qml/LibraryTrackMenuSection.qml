@@ -20,6 +20,8 @@ TrackMenuGroup {
     MenuItem {
         text: qsTr("前往藝人")
         enabled: group.found && (group.location.artist ?? "").length > 0
-        onTriggered: Navigator.open("library", { tab: "artists", artist: group.location.artist })
+        // request 每次不同：同一位藝人再按一次也會重新選（T-205）
+        onTriggered: Navigator.open("library", { tab: "artists", artist: group.location.artist,
+                                                 request: Date.now() })
     }
 }

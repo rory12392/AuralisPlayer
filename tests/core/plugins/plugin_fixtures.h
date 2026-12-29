@@ -113,6 +113,12 @@ struct PluginFixture {
                              .hasValue();
     }
 
+    /// 使用者在重新確認的對話框看到的那一份：plugins\<id>\ 現在的內容（T-207）。
+    core::PluginConfirmation confirmation(const QString& id) const {
+        const auto hashes = core::hashPluginFolder(pluginsDir + QLatin1Char('/') + id);
+        return {id, hashes ? core::pluginFolderDigest(hashes.value()) : QByteArray()};
+    }
+
     core::PluginManager manager() const {
         return core::PluginManager(dataDir, settingsPath, QStringLiteral("0.1.0"), official,
                                    builtinDir);

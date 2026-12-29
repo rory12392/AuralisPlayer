@@ -125,32 +125,6 @@ Result<AudioFormat> WasapiBackend::openExclusive(const AudioFormat& requested) {
     return error;
 }
 
-Result<bool> WasapiBackend::initializeExclusive(const WAVEFORMATEXTENSIBLE& wave) {
-    REFERENCE_TIME period = 0;
-    AURALIS_HR_CHECK(m_client->GetDevicePeriod(&period, nullptr));
-    HRESULT hr =
-        m_client->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, period,
-                             period, &wave.Format, nullptr);
-    if (hr == AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED) {
-        // 依文件的做法：取對齊後的框數算出週期，換一個新的 IAudioClient 再初始化一次
-        UINT32 frames = 0;
-        AURALIS_HR_CHECK(m_client->GetBufferSize(&frames));
-        period =
-            static_cast<REFERENCE_TIME>(10000.0 * 1000 * frames / wave.Format.nSamplesPerSec + 0.5);
-        auto client = m_endpoints->activate(m_deviceId);
-        if (!client) {
-            return client.error();
-        }
-        m_client = client.value();
-        hr = m_client->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-                                  period, period, &wave.Format, nullptr);
-    }
-    if (FAILED(hr)) {
-        return hresultError(hr, "IAudioClient::Initialize");
-    }
-    return true;
-}
-
 Result<AudioFormat> WasapiBackend::openShared(const AudioFormat& requested) {
     auto client = m_endpoints->activate(m_deviceId);
     if (!client) {
@@ -237,6 +211,7 @@ void WasapiBackend::close() noexcept {
     }
     m_scratch.reset();
     m_bufferFrames = 0;
+    m_bufferFellBack = false;
 }
 
 std::optional<OutputError> WasapiBackend::playbackError() const {

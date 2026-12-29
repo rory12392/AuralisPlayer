@@ -105,31 +105,63 @@ QString ffmpegReason(int code) {
 
 /// 開檔被格式白名單拒絕時，只探測內容是什麼格式（不執行那個格式的 demuxer，所以內容是清單
 /// 也不會再開別的路徑）。探測到白名單以外的格式時回傳它的名稱，其他情況空字串。
-QString foreignFormatName(const QByteArray& utf8Path) {
-    AVDictionary* options = nullptr;
-    av_dict_set(&options, "protocol_whitelist", kProtocolWhitelist, 0);
-    AVIOContext* io = nullptr;
-    const int opened = avio_open2(&io, utf8Path.constData(), AVIO_FLAG_READ, nullptr, &options);
-    av_dict_free(&options);
-    if (opened < 0) {
-        return {};
-    }
+QString foreignFormatName(const QByteArray& utf8Path,
+                          const std::shared_ptr<const FileContent>& content) {
     const AVInputFormat* format = nullptr;
-    const int probed = av_probe_input_buffer2(io, &format, utf8Path.constData(), nullptr, 0, 0);
-    avio_closep(&io);
+    int probed = 0;
+    if (content) {
+        const auto memory = FfmpegMemoryInput::create(content);
+        if (!memory) {
+            return {};
+        }
+        probed = av_probe_input_buffer2(memory->io(), &format, utf8Path.constData(), nullptr, 0, 0);
+    } else {
+        AVDictionary* options = nullptr;
+        av_dict_set(&options, "protocol_whitelist", kProtocolWhitelist, 0);
+        AVIOContext* io = nullptr;
+        const int opened = avio_open2(&io, utf8Path.constData(), AVIO_FLAG_READ, nullptr, &options);
+        av_dict_free(&options);
+        if (opened < 0) {
+            return {};
+        }
+        probed = av_probe_input_buffer2(io, &format, utf8Path.constData(), nullptr, 0, 0);
+        avio_closep(&io);
+    }
     if (probed < 0 || format == nullptr || av_match_list(format->name, kFormatWhitelist, ',') > 0) {
         return {};
     }
     return QString::fromUtf8(format->long_name != nullptr ? format->long_name : format->name);
 }
 
-/// 只用白名單開檔；format 是 nullptr 時由 FFmpeg 探測內容。
-int openInput(AVFormatContext** raw, const QByteArray& utf8Path, const AVInputFormat* format) {
+/// 從記憶體開時 demuxer 不能再開任何檔案。
+int refuseOpen(AVFormatContext*, AVIOContext**, const char*, int, AVDictionary**) {
+    return AVERROR(EPERM);
+}
+
+/// 只用白名單開檔；format 是 nullptr 時由 FFmpeg 探測內容。content 不是空的時從記憶體開，成功後
+/// memory 是 *raw 借用的 IO（要比 *raw 晚放掉）。失敗時 *raw 是 nullptr、memory 不變：
+/// avformat_open_input 自己放掉 format context、不放自訂的 IO，IO 在這裡離開時放掉。
+int openInput(AVFormatContext** raw, const QByteArray& utf8Path, const AVInputFormat* format,
+              const std::shared_ptr<const FileContent>& content,
+              std::unique_ptr<FfmpegMemoryInput>& memory) {
+    std::unique_ptr<FfmpegMemoryInput> input;
+    if (content) {
+        input = FfmpegMemoryInput::create(content);
+        *raw = input ? avformat_alloc_context() : nullptr;
+        if (*raw == nullptr) {
+            return AVERROR(ENOMEM);
+        }
+        (*raw)->pb = input->io();
+        (*raw)->io_open = refuseOpen;
+    }
     AVDictionary* options = nullptr;
     av_dict_set(&options, "protocol_whitelist", kProtocolWhitelist, 0);
     av_dict_set(&options, "format_whitelist", kFormatWhitelist, 0);
     const int rc = avformat_open_input(raw, utf8Path.constData(), format, &options);
     av_dict_free(&options);
+    if (rc >= 0) {
+        memory = std::move(input);
+    }
     return rc;
 }
 
@@ -177,19 +209,21 @@ Error ffmpegError(int code, const char* call) {
     return Error{ffmpegReason(code), code, QString::fromLatin1(call)};
 }
 
-Result<std::unique_ptr<IAudioSource>> FfmpegSource::open(const QString& path) {
+Result<std::unique_ptr<IAudioSource>>
+FfmpegSource::open(const QString& path, const std::shared_ptr<const FileContent>& content) {
     auto source = std::make_unique<FfmpegSource>();
     AVFormatContext* raw = nullptr;
     // FFmpeg 在 Windows 把 UTF-8 路徑轉成寬字元開檔（唯讀、共用讀寫），所以 Unicode 路徑可以直接用
     const QByteArray utf8Path = path.toUtf8();
     const QString suffix = QFileInfo(path).suffix();
-    int rc = openInput(&raw, utf8Path, nullptr);
+    int rc = openInput(&raw, utf8Path, nullptr, content, source->m_memory);
     if (rc == AVERROR(EINVAL) || rc == AVERROR_INVALIDDATA) {
         // 探測誤判時依副檔名再開一次；內容真的不是這個格式（例：Wave64 存成 .wav）會在讀檔頭時
         // 失敗，那時照下面原本的錯誤說明
         const char* demuxer = demuxerForSuffix(suffix);
         const AVInputFormat* forced = demuxer != nullptr ? av_find_input_format(demuxer) : nullptr;
-        if (forced != nullptr && openInput(&raw, utf8Path, forced) >= 0) {
+        if (forced != nullptr &&
+            openInput(&raw, utf8Path, forced, content, source->m_memory) >= 0) {
             logProbeOverride(path, demuxer);
             rc = 0;
         }
@@ -197,8 +231,9 @@ Result<std::unique_ptr<IAudioSource>> FfmpegSource::open(const QString& path) {
     if (rc < 0) {
         Error error = ffmpegError(rc, "avformat_open_input");
         // 副檔名和內容不符（例：Wave64 存成 .wav）：內容是白名單以外的格式時說清楚
-        const QString foreign =
-            rc == AVERROR(EINVAL) && !suffix.isEmpty() ? foreignFormatName(utf8Path) : QString();
+        const QString foreign = rc == AVERROR(EINVAL) && !suffix.isEmpty()
+                                    ? foreignFormatName(utf8Path, content)
+                                    : QString();
         if (!foreign.isEmpty()) {
             error.message = QStringLiteral("檔案內容不是 .%1 格式，可能是 %2").arg(suffix, foreign);
         }
@@ -265,12 +300,27 @@ QStringList FfmpegSourceFactory::extensions() const {
 }
 
 Result<std::unique_ptr<IAudioSource>> FfmpegSourceFactory::open(const QString& path) {
+    return openChecked(path, nullptr);
+}
+
+Result<std::unique_ptr<IAudioSource>>
+FfmpegSourceFactory::openContent(const QString& path, std::shared_ptr<const FileContent> content) {
+    if (!content) { // openChecked() 把空的當成從檔案開
+        return Error{QStringLiteral("沒有檔案內容"), 0,
+                     QStringLiteral("FfmpegSourceFactory::openContent")};
+    }
+    return openChecked(path, content);
+}
+
+Result<std::unique_ptr<IAudioSource>>
+FfmpegSourceFactory::openChecked(const QString& path,
+                                 const std::shared_ptr<const FileContent>& content) {
     if (hasUrlScheme(path)) {
         qCInfo(lcFfmpeg).noquote() << "拒絕帶協定前綴的路徑：" << path;
         return Error{QStringLiteral("只開啟本機檔案，不開啟網址或協定路徑"), 0,
                      QStringLiteral("FfmpegSourceFactory::open")};
     }
-    auto source = FfmpegSource::open(path);
+    auto source = FfmpegSource::open(path, content);
     if (!source) {
         qCInfo(lcFfmpeg).noquote()
             << "無法開啟音源：" << path << source.error().call << source.error().message;

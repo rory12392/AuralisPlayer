@@ -1,5 +1,6 @@
 #include "plugins/plugin_manifest.h"
 
+#include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -48,7 +49,8 @@ Result<PluginManifest> readPluginManifest(const QString& path) {
         return manifestError(QStringLiteral("plugin.json 太大"));
     }
     QJsonParseError parseError{};
-    const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parseError);
+    const QByteArray bytes = file.readAll();
+    const QJsonDocument document = QJsonDocument::fromJson(bytes, &parseError);
     if (parseError.error != QJsonParseError::NoError) {
         return manifestError(
             QStringLiteral("plugin.json 格式錯誤：%1").arg(parseError.errorString()));
@@ -58,6 +60,7 @@ Result<PluginManifest> readPluginManifest(const QString& path) {
     }
     const QJsonObject object = document.object();
     PluginManifest manifest;
+    manifest.sha256 = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
     const struct {
         const char* key;
         QString* out;

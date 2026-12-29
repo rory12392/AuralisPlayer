@@ -1,10 +1,12 @@
 #pragma once
 
+#include <auralis/file_content.h>
 #include <auralis/result.h>
 
 #include <QString>
 
 #include <memory>
+#include <utility>
 
 namespace auralis::mod::out {
 
@@ -14,6 +16,8 @@ class DsdFile {
 public:
     /// 開不了時回傳給使用者看的原因（找不到檔案、被其他程式使用中…）。
     static Result<std::unique_ptr<DsdFile>> open(const QString& path);
+    /// 從已經讀進記憶體的內容建立（不能是空指標），不碰檔案；持有 content 直到解構。
+    static std::unique_ptr<DsdFile> fromContent(std::shared_ptr<const FileContent> content);
     ~DsdFile();
 
     DsdFile(const DsdFile&) = delete;
@@ -28,9 +32,14 @@ public:
 
 private:
     DsdFile(void* handle, qint64 size) noexcept : m_handle(handle), m_size(size) {}
+    explicit DsdFile(std::shared_ptr<const FileContent> content) noexcept
+        : m_handle(nullptr), m_size(content->size()), m_content(std::move(content)) {}
 
+    /// 從記憶體建立時是 nullptr。
     void* m_handle;
     qint64 m_size;
+    /// 從檔案開啟時是空的。
+    std::shared_ptr<const FileContent> m_content;
 };
 
 } // namespace auralis::mod::out

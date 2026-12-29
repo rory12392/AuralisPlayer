@@ -73,6 +73,28 @@ TEST_CASE("音源：同一個副檔名時，模組註冊的優先於核心，後
     CHECK(registry.supports(QStringLiteral("a.dff")));
 }
 
+TEST_CASE("AC-32-1：沒有實作 openContent() 的工廠不接受記憶體內容，呼叫時回傳錯誤") {
+    NamedFactory factory(QStringLiteral("old"), QStringList{"dsf"});
+    CHECK_FALSE(factory.acceptsContent());
+    const auto content = std::make_shared<const auralis::FileContent>(nullptr, 0);
+    const auto result = factory.openContent(QStringLiteral("a.dsf"), content);
+    REQUIRE_FALSE(result.hasValue());
+    CHECK(result.error().message == QStringLiteral("這個音源不支援從記憶體開啟"));
+}
+
+TEST_CASE("AC-32-1：依副檔名找到的工廠和 open() 用的是同一個，核心的 FFmpeg 接受記憶體內容") {
+    SourceRegistryImpl registry;
+    const auto core = registry.find(QStringLiteral("D:\\音樂\\a.FLAC"));
+    REQUIRE(core != nullptr);
+    CHECK(core->acceptsContent());
+    CHECK(registry.find(QStringLiteral("a.dsf")) == nullptr);
+    registry.add(std::make_shared<NamedFactory>(QStringLiteral("later"), QStringList{"flac"}));
+    const auto later = registry.find(QStringLiteral("a.flac"));
+    REQUIRE(later != nullptr);
+    CHECK(later->name() == QStringLiteral("later"));
+    CHECK_FALSE(later->acceptsContent());
+}
+
 TEST_CASE("音源：預設的核心工廠是 FFmpeg，涵蓋 10 種格式的副檔名、不接 DSD") {
     SourceRegistryImpl registry;
     for (const char* suffix :

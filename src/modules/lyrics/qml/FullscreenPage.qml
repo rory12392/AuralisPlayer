@@ -2,9 +2,9 @@ import QtQuick
 import Auralis.Ui
 
 // 全螢幕正在播放（畫面規格 S-15，頁面 id fullscreen，US-17）。主題由設定 LYR/fullscreenTheme 決定
-// （深色／淺色／跟隨主程式，AC-17-6）：頁面只宣告 fullscreenTheme，核心照它套用，fs* token 跟著有效主題。
+// （深色／淺色／跟隨主程式，AC-17-6）：頁面只宣告 fullscreenTheme，核心照它套用，token 跟著有效主題。
 // 上列（64）：「正在播放」、按鍵說明與深淺色切換鈕；中段：左邊大封面（視窗高的 54%，最大 720）、曲名、「<藝人>　<專輯>」，
-// 右邊歌詞（目前行 display／fsInk 垂直置中，其他行 lyric／fsInkMuted；點一行跳轉）；下列（96）：進度與時間、
+// 右邊歌詞（目前行 display／ink 垂直置中，其他行 lyric／inkMuted；點一行跳轉）；下列（96）：進度與時間、
 // 輸出狀態。沒有歌詞、純音樂、線上暫時取不到時右欄不顯示，封面與曲名置中。
 // 視覺化（US-23）開著時中段與下列之間多一條橫帶（VisualizerBand），上列有「視覺化」按鈕，V 鍵循環模式。
 // 按鍵（AC-17-3）：核心載入後把焦點給這個根物件；空白鍵播放／暫停、左右鍵上一首／下一首在這裡處理，
@@ -18,14 +18,17 @@ Item {
     objectName: "fullscreenPage"
     // 這一頁要的主題（AC-17-6）：主視窗殼把它繫到 ThemeController，進全螢幕與切換時同一個呼叫裡換好
     readonly property string fullscreenTheme: Lyrics.fullscreenTheme
-    // 底色：深色＝封面主色壓暗（C++ 算好給 Lyrics，沒有封面時 #050505）；淺色＝封面主色提亮（核心算，
+    // 底色：深色＝封面主色壓暗（C++ 算好給 Lyrics，沒有封面時 #060607）；淺色＝封面主色提亮（核心算，
     // 沒有封面時 Paper 的 bg）。換歌時以 motionTint 過渡（AC-17-2）；換深淺色的那一刻 motionTint 是 0，直接換
     property color backdrop: Theme.dark ? Lyrics.fullscreenBackdrop
                                         : ThemeController.lightBackdrop(Lyrics.fullscreenCoverColor)
+    // 播放中暫緩生效時（AC-32-3）轉場直接到位。Behavior 停用時不會停掉跑到一半的動畫，所以停用的那一刻
+    // 重新繫結一次，把目標值直接寫進去
+    readonly property bool instantMotion: LowInterference.frameRateLimit > 0
     // 滑鼠多久不動算閒置（毫秒）
     property int idleDelay: 3000
     readonly property bool idle: idleState.idle
-    readonly property bool controlsShown: !page.idle || progress.activeFocus || themeButton.activeFocus
+    readonly property bool controlsShown: !page.idle || bottomBar.progressFocused || themeButton.activeFocus
                                           || visualizerButton.activeFocus || visualizerButton.popover.visible
     // 視覺化（US-23）：頁面看得到而且模式不是關閉時才讓 Visualizer 讀輸出監看（AC-23-3：關閉時核心不複製）
     readonly property bool visualizerActive: page.visible && Visualizer.mode !== "off"
@@ -33,12 +36,13 @@ Item {
     // 右欄要不要顯示歌詞；載入中維持上一首的版面，結果出來再換（切歌時不先跳一次）
     // （不寫成繫結：繫結在「載入中」時也會重算）
     property bool showLyrics: false
-    // 視覺化開著時中段少了橫帶的高，封面另外不超過「中段高扣掉 infoTextHeight」，否則 1280×720（1080p 螢幕
-    // 150% 縮放）時封面頂到上列、藝人列壓到橫帶；關閉時照 v1.3。曲名一律留兩行，換歌時封面不跳。行高用隱藏的
-    // titleProbe、headingProbe 實際排版量（含中日文的後備字型；FontMetrics 只看 Jost，後備字型較高時會頂到上列）
+    // 封面另外不超過「中段高扣掉 infoTextHeight」：視覺化開著（中段少了橫帶的高）或視窗小到 960×640 時，封面不會
+    // 頂到上列、藝人列不會壓到橫帶或下列；1280×720 以上而且視覺化關閉時碰不到這個上限。曲名一律留兩行，換歌時封面
+    // 不跳。行高用隱藏的 titleProbe、artistProbe 實際排版量（含中日文的後備字型；FontMetrics 只看第一個字族，
+    // 後備字型較高時會頂到上列）
     readonly property int coverSize: Math.min(720, Math.round(page.height * 0.54),
-                                              visualizer.visible ? Math.floor(middle.height - page.infoTextHeight) : 720)
-    readonly property int infoTextHeight: Math.ceil(titleProbe.implicitHeight) + Math.ceil(headingProbe.implicitHeight) + 2 * Theme.space4
+                                              Math.floor(middle.height - page.infoTextHeight))
+    readonly property int infoTextHeight: Math.ceil(titleProbe.implicitHeight) + Math.ceil(artistProbe.implicitHeight) + 2 * Theme.space4
 
     function lyricsVisibleIn(state) {
         return state === "synced" || state === "plain"
@@ -111,7 +115,7 @@ Item {
     }
 
     Text { id: titleProbe; visible: false; font: Theme.title; topPadding: Theme.space2; text: "國あAg\n國あAg" } // token-check: allow 量行高用，不顯示
-    Text { id: headingProbe; visible: false; font: Theme.heading; text: "國あAg" } // token-check: allow 量行高用，不顯示
+    Text { id: artistProbe; visible: false; font: Theme.lyricActive; text: "國あAg" } // token-check: allow 量行高用，不顯示
     QtObject {
         id: idleState
         property bool idle: false
@@ -129,15 +133,18 @@ Item {
     }
 
     Rectangle {
+        id: backdropRect
         objectName: "fsBackdrop"
         anchors.fill: parent
         color: page.backdrop
 
         // 整面單色、只用 QML 動畫（AC-17-5，不用自訂 shader）；過渡中又換色時從目前顯示的顏色接續
         Behavior on color {
+            enabled: !page.instantMotion
+            onEnabledChanged: if (!enabled) backdropRect.color = Qt.binding(() => page.backdrop)
             ColorAnimation {
                 duration: Theme.motionTint
-                easing.type: Easing.InOutQuad
+                easing.bezierCurve: Theme.easeStandard
             }
         }
     }
@@ -173,7 +180,7 @@ Item {
                 topPadding: Theme.space2
                 text: Player.hasTrack ? Player.title : qsTr("尚未播放")
                 font: Theme.title
-                color: Theme.fsInk
+                color: Theme.ink
                 wrapMode: Text.Wrap
                 maximumLineCount: 2
                 elide: Text.ElideRight
@@ -184,8 +191,8 @@ Item {
                 width: parent.width
                 visible: text.length > 0
                 text: [Player.artist, Player.album].filter(part => part.length > 0).join("　")
-                font: Theme.heading
-                color: Theme.fsInkMuted
+                font: Theme.lyricActive // 內文字族 20/400：寬體字只給曲名（AC-37-2）
+                color: Theme.inkMuted
                 elide: Text.ElideRight
                 horizontalAlignment: page.showLyrics ? Text.AlignLeft : Text.AlignHCenter
             }
@@ -205,10 +212,11 @@ Item {
             synced: Lyrics.state === "synced"
             activeFont: Theme.display
             lineFont: Theme.lyric
-            activeColor: Theme.fsInk
-            lineColor: Theme.fsInkMuted
+            activeColor: Theme.ink
+            lineColor: Theme.inkMuted
             anchorRatio: 0.5
             scrollBarAllowed: page.controlsShown
+            instantMotion: page.instantMotion
             onLineActivated: index => Lyrics.seekToLine(index)
         }
 
@@ -220,7 +228,7 @@ Item {
             visible: Lyrics.state === "unavailable"
             text: qsTr("線上歌詞暫時無法取得")
             font: Theme.small
-            color: Theme.fsInkMuted
+            color: Theme.inkMuted
         }
     }
 
@@ -245,9 +253,11 @@ Item {
         height: Theme.space12 + Theme.space4
         opacity: page.controlsShown ? 1 : 0
         Behavior on opacity {
+            enabled: !page.instantMotion
+            onEnabledChanged: if (!enabled) topBar.opacity = Qt.binding(() => page.controlsShown ? 1 : 0)
             NumberAnimation {
                 duration: Theme.motionPanel
-                easing.type: Easing.InOutQuad
+                easing.bezierCurve: Theme.easeStandard
             }
         }
 
@@ -258,7 +268,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             text: qsTr("正在播放")
             font: Theme.label
-            color: Theme.fsInkMuted
+            color: Theme.inkMuted
         }
         Text {
             objectName: "fsKeyHints"
@@ -268,7 +278,7 @@ Item {
             text: [qsTr("空白鍵 播放／暫停"), qsTr("← → 切歌"), qsTr("V 視覺化"), qsTr("T 深淺色"),
                    qsTr("Esc 離開")].join("　　")
             font: Theme.monoSmall
-            color: Theme.fsInkMuted
+            color: Theme.inkMuted
         }
         // 視覺化（US-23）：主題切換鈕左邊，按下開浮層選模式
         VisualizerButton {
@@ -292,99 +302,15 @@ Item {
         }
     }
 
-    Item {
+    FullscreenBottomBar {
         id: bottomBar
-        objectName: "fsBottomBar"
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.leftMargin: Theme.space12
         anchors.rightMargin: Theme.space12
-        height: Theme.space24
-        opacity: page.controlsShown ? 1 : 0
-        Behavior on opacity {
-            NumberAnimation {
-                duration: Theme.motionPanel
-                easing.type: Easing.InOutQuad
-            }
-        }
-
-        Text {
-            id: positionText
-            objectName: "fsPosition"
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            // 拖曳時即時顯示拖到的時間
-            text: Player.formatTime(progress.pressed ? progress.value : Player.positionMs)
-            font: Theme.monoSmall
-            color: Theme.fsInkMuted
-        }
-        Slider {
-            id: progress
-            objectName: "fsProgress"
-            anchors.left: positionText.right
-            anchors.leftMargin: Theme.space3
-            anchors.right: duration.left
-            anchors.rightMargin: Theme.space3
-            anchors.verticalCenter: parent.verticalCenter
-            variant: "progress"
-            label: qsTr("播放進度")
-            enabled: Player.durationMs > 0
-            from: 0
-            to: Math.max(Player.durationMs, 1)
-            // 不設 stepSize：設了滑鼠的落點會被取到級距上；有焦點時左右鍵一次 5 秒（不切歌）
-            keyStep: 5000
-            value: Player.positionMs
-
-            // 同播放列：按下時斷開和播放位置的繫結，放開（或按完鍵）時跳轉並接回
-            function commit() {
-                Player.seek(Math.round(value))
-                value = Qt.binding(() => Player.positionMs)
-            }
-            onPressedChanged: {
-                if (pressed)
-                    value = value
-                else
-                    commit()
-            }
-            onMoved: if (!pressed) commit()
-        }
-        Text {
-            id: duration
-            objectName: "fsDuration"
-            anchors.right: output.left
-            anchors.rightMargin: Theme.space8
-            anchors.verticalCenter: parent.verticalCenter
-            text: Player.formatTime(Player.durationMs)
-            font: Theme.monoSmall
-            color: Theme.fsInkMuted
-        }
-
-        // 輸出狀態：等寬「<格式>　<取樣率> / <位元深度>　<輸出路徑>」＋位元完美或原因
-        Row {
-            id: output
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Theme.space4
-
-            Text {
-                objectName: "fsOutputText"
-                anchors.verticalCenter: parent.verticalCenter
-                text: {
-                    const codec = Player.readouts.length > 0 ? Player.readouts[0].value : ""
-                    const parts = Output.active ? [codec, Output.formatText, Output.pathName] : []
-                    return parts.filter(part => part && part !== "—").join("　")
-                }
-                font: Theme.monoSmall
-                color: Theme.fsInkMuted
-            }
-            StatusTag {
-                objectName: "fsStatusTag"
-                anchors.verticalCenter: parent.verticalCenter
-                text: Output.statusText
-                variant: Output.statusVariant
-            }
-        }
+        shown: page.controlsShown
+        instantMotion: page.instantMotion
     }
 
     // 閒置時蓋在最上面藏起游標（歌詞行的手形游標也蓋掉）；不收按鍵，點擊照常傳下去

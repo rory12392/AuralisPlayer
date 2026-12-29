@@ -1,4 +1,6 @@
 qt_add_executable(AuralisPlayer WIN32
+    command_line.cpp
+    command_line.h
     gui.cpp
     gui.h
     gui_hooks.cpp
@@ -8,12 +10,17 @@ qt_add_executable(AuralisPlayer WIN32
     main.cpp
     play_entry.cpp
     play_entry.h
+    process_guard.h
     self_check.cpp
     self_check.h
+    smoothness_stats.cpp
+    smoothness_stats.h
     single_instance.cpp
     single_instance.h
     soak.cpp
     soak.h
+    startup_error.cpp
+    startup_error.h
     AuralisPlayer.manifest
     AuralisPlayer.rc
 )
@@ -36,12 +43,24 @@ if(AURALIS_DEV_BUILD)
         offline_paths.h
         offline_render.cpp
         offline_render.h
+        # 播放負載量測（AC-32-7）
+        playback_bench.cpp
+        playback_bench.h
     )
     target_compile_definitions(AuralisPlayer PRIVATE AURALIS_DEV_BUILD)
 endif()
 
 target_compile_definitions(AuralisPlayer PRIVATE AURALIS_VERSION="${PROJECT_VERSION}")
 if(AURALIS_DEV_UI)
+    # 介面流暢度量測（AC-37-8）只有開發建置有
+    target_sources(AuralisPlayer PRIVATE
+        frame_probe.cpp
+        frame_probe.h
+        smoothness_bench.cpp
+        smoothness_bench.h
+        smoothness_runner.cpp
+        smoothness_runner.h
+    )
     target_compile_definitions(AuralisPlayer PRIVATE AURALIS_DEV_UI)
 endif()
 target_link_libraries(AuralisPlayer PRIVATE auralis_core auralis_ui auralis_uiplugin Qt6::Gui Qt6::Qml

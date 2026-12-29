@@ -9,6 +9,10 @@
 class QQmlEngine;
 class QJSEngine;
 
+namespace auralis {
+class PlaybackService;
+} // namespace auralis
+
 namespace auralis::mod::lib {
 
 class AlbumsController;
@@ -34,6 +38,10 @@ class ArtistsController : public QObject {
     Q_PROPERTY(QString selectedArtist READ selectedArtist NOTIFY selectionChanged)
     /// 右邊的專輯數。
     Q_PROPERTY(int count READ count NOTIFY changed)
+    /// 右邊全部專輯的曲數；0 時頁首的按鈕停用。
+    Q_PROPERTY(int trackCount READ trackCount NOTIFY changed)
+    /// 藝人頁頁首的摘要：「3 張專輯　28 首　1:52:07」（T-236）。
+    Q_PROPERTY(QString summaryText READ summaryText NOTIFY changed)
     /// 藝人數（不含「全部藝人」）。
     Q_PROPERTY(int artistCount READ artistCount NOTIFY changed)
     Q_PROPERTY(bool loaded READ loaded NOTIFY changed)
@@ -42,13 +50,16 @@ class ArtistsController : public QObject {
     Q_PROPERTY(qint64 currentAlbumId READ currentAlbumId NOTIFY currentAlbumChanged)
 
 public:
-    explicit ArtistsController(AlbumsController& albums, QObject* parent = nullptr);
+    ArtistsController(AlbumsController& albums, PlaybackService& playback,
+                      QObject* parent = nullptr);
 
     ArtistsModel* artists() { return &m_artists; }
     AlbumsModel* albums() { return &m_albums; }
     int selectedRow() const;
     QString selectedArtist() const { return m_all ? QString() : m_selected; }
     int count() const { return m_albums.rowCount(); }
+    int trackCount() const;
+    QString summaryText() const;
     int artistCount() const { return m_artists.rowCount() - 1; }
     bool loaded() const;
     bool busy() const;
@@ -67,6 +78,10 @@ public:
     Q_INVOKABLE void selectArtist(const QString& name);
     /// 播放右邊第 row 張專輯，從第 from 首開始（同 LibraryAlbums.playAlbum）。
     Q_INVOKABLE bool playAlbum(int row, int from = 0);
+    /// 頁首的「播放」與「加到佇列最後」（T-236）：右邊全部專輯，照畫面的順序、每張照碟號與軌號。
+    /// 沒有曲目時不做事、回傳 false。
+    Q_INVOKABLE bool playAll();
+    Q_INVOKABLE bool enqueueAll();
     /// 右邊第 row 張專輯的 id；不在範圍時 0。
     Q_INVOKABLE qint64 albumIdAt(int row) const;
 
@@ -86,7 +101,10 @@ private:
     /// 開頁參數的名稱 → 分組名稱（見 selectArtist）；找不到時空字串。
     QString resolveArtist(const QString& name) const;
 
+    QList<TrackRef> allTracks() const;
+
     AlbumsController& m_source;
+    PlaybackService& m_playback;
     ArtistsModel m_artists;
     AlbumsModel m_albums;
     bool m_all = true;

@@ -11,7 +11,7 @@ import "ListActions.js" as ListActions
 // CUE 曲目與一般曲目同一種列（AC-07-1）。雙擊或 Enter＝整張專輯從那一首開始播（AC-10-4）。
 // 資料是 LibraryAlbum（用 LibraryAlbums 讀好的專輯）。狀態：載入、有資料、錯誤（讀取失敗、
 // 專輯已不在音樂庫）。T-25：曲目清單的選取（Shift＋上下鍵、Ctrl＋點擊、Ctrl+A）、Shift+Enter 接著播放、
-// Ctrl+Enter 加到佇列最後、右鍵選單、拖放。T-200：最上面是音樂庫分頁列（S-21），「專輯」是選取狀態。
+// Ctrl+Enter 加到佇列最後、右鍵選單、拖放。側欄這時選取「專輯」，按它的去向在 LibrarySidebarSection（S-21）。
 Item {
     id: page
     objectName: "libraryAlbumPage"
@@ -21,9 +21,7 @@ Item {
     // 重新掃描後專輯被移除，或參數不對
     readonly property bool missing: LibraryAlbum.loaded && !LibraryAlbum.found
     readonly property bool ready: LibraryAlbum.loaded && LibraryAlbum.found
-    // 主視窗的狀態列（PageArea）
-    property string statusText: ready
-        ? qsTr("%1 首").arg(Number(LibraryAlbum.trackCount).toLocaleString(Qt.locale(), "f", 0)) : ""
+    // 主視窗的狀態列（PageArea）；首數只寫在頁首，狀態列不重複（T-245）
     property string statusTextLeft: ready ? ListActions.statusText(selection.trackCount) : ""
 
     // 曲目清單的選取、右鍵選單與鍵盤（T-25）
@@ -62,7 +60,7 @@ Item {
             LibraryAlbum.open(Number(albumId))
     }
 
-    // 頁面工具列（AppShell 放在搜尋框右邊）：返回
+    // 頁面工具列（內容區最上面一列）：返回
     property Component toolbar: Row {
         objectName: "albumToolbar"
         Button {
@@ -90,27 +88,12 @@ Item {
                                && (c.id !== "format" || !page.compact))
     }
 
-    // ---- 音樂庫分頁列（S-21，T-200）：「專輯」是選取狀態，按「專輯」等於返回（專輯分頁捲回原處），
-    // 按別的分頁開音樂庫的那個分頁 ----
-    LibraryTabBar {
-        id: tabBar
-        anchors { left: parent.left; right: parent.right; top: parent.top }
-        height: Theme.filterBarHeight
-        current: "albums"
-        onChosen: tab => {
-            if (tab === "albums" && Navigator.canGoBack)
-                Navigator.back()
-            else
-                Navigator.open("library", { tab: tab })
-        }
-    }
-
     // ---- 頂部：封面與專輯資訊 ----
     Item {
         id: header
         objectName: "albumHeader"
         visible: page.ready
-        anchors { left: parent.left; right: parent.right; top: tabBar.bottom }
+        anchors { left: parent.left; right: parent.right; top: parent.top }
         height: page.coverSize + 2 * Theme.space6
 
         Cover {
@@ -142,7 +125,7 @@ Item {
                 objectName: "albumArtist"
                 width: parent.width
                 text: LibraryAlbum.artist
-                font: Theme.body
+                font: Theme.bodyMedium
                 color: Theme.inkMuted
                 elide: Text.ElideRight
             }
@@ -174,6 +157,14 @@ Item {
                     onClicked: LibraryAlbum.enqueueAll()
                 }
             }
+        }
+
+        // 頁首和清單之間的 1px ink 線（DESIGN §11.4，T-236）
+        Rectangle {
+            objectName: "albumHeaderLine"
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+            height: Theme.hairline
+            color: Theme.ink
         }
     }
 
@@ -278,7 +269,7 @@ Item {
     Item {
         objectName: "albumLoading"
         visible: page.loading
-        anchors { left: parent.left; right: parent.right; top: tabBar.bottom; bottom: parent.bottom }
+        anchors { left: parent.left; right: parent.right; top: parent.top; bottom: parent.bottom }
 
         Skeleton {
             id: coverSkeleton
@@ -302,7 +293,7 @@ Item {
     ErrorBlock {
         objectName: "albumError"
         visible: page.failed || page.missing
-        anchors { left: parent.left; right: parent.right; top: tabBar.bottom; bottom: parent.bottom }
+        anchors { left: parent.left; right: parent.right; top: parent.top; bottom: parent.bottom }
         message: page.missing ? qsTr("找不到這張專輯，可能在重新掃描後已經從音樂庫移除。")
                               : qsTr("無法載入專輯。")
         onRetry: LibraryAlbum.reload()

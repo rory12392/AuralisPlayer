@@ -47,6 +47,8 @@ OutputController::OutputController(PlaybackService& service, Notifier* notifier,
     // 列舉一次就好，不用多條執行緒
     m_pool.setMaxThreadCount(1);
     connect(&m_service, &PlaybackService::outputStatusChanged, this, &OutputController::onStatus);
+    // 服務先送輸出狀態、再送轉換狀態：重新調變的倍率要等後者才對
+    connect(&m_service, &PlaybackService::rateConversionChanged, this, &OutputController::changed);
     connect(&m_service, &PlaybackService::trackSkipped, this, &OutputController::onSkipped);
     // 來源的格式名稱取自目前曲目
     connect(&m_service, &PlaybackService::trackChanged, this, &OutputController::changed);
@@ -106,7 +108,12 @@ QString OutputController::formatText() const {
         } else if (m_status.reasons.contains(QStringLiteral("DSD 轉 PCM"))) {
             route = tr("轉 PCM");
         }
-        return tr("%1（%2）").arg(dsdName(m_status.sourceFormat.dsdRate), route);
+        // 重新調變（US-31）送出的是更高的 DSD，寫實際送出的倍率（AC-31-2）
+        const RateConversionStatus conversion = m_service.rateConversion();
+        const bool remodulated = conversion.state == RateConversionStatus::State::DsdRemodulated;
+        return tr("%1（%2）")
+            .arg(dsdName(remodulated ? conversion.outputRate : m_status.sourceFormat.dsdRate),
+                 route);
     }
     if (device.rate == 0 && device.dsdRate > 0) {
         return dsdName(device.dsdRate);

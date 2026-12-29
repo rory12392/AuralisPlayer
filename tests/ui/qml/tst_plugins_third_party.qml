@@ -112,7 +112,7 @@ Item {
             // AC-25-2：選到第三方 → 先開 S-20；預設焦點在「取消」，Tab 到「安裝第三方外掛」，Enter 安裝
             const dir = pluginsProbe.makePluginFolder("thirdparty", true)
             pluginsProbe.setInspection({ id: "MyEq", name: "我的等化器", type: "dsp", version: "2.0.1",
-                                         official: false })
+                                         official: false, digest: "abc123" })
             item("pluginsImport").forceActiveFocus()
             Plugins.importFile("file:///" + dir + "/plugin.json")
             compare(pluginsProbe.calls, [])
@@ -121,6 +121,11 @@ Item {
             compare(item("thirdPartyType").text, "處理器")
             compare(item("thirdPartyVersion").text, "2.0.1")
             compare(item("thirdPartyAbi").text, "2")
+            // 數值用等寬小字（介面規範 §2.4），不是沒指定字級的基本字族（T-239）
+            for (const name of ["thirdPartyVersion", "thirdPartyAbi", "thirdPartyFolder"]) {
+                compare(item(name).font.family, Theme.monoSmall.family)
+                compare(item(name).font.pixelSize, Theme.textSmall)
+            }
             compare(item("thirdPartyFolder").text.replace(/\\/g, "/"), dir)
             verify(item("thirdPartyWarning").text.indexOf("不受本程式「只連線到 LRCLIB」的保證約束") > 0)
             compare(item("thirdPartyNote").text,
@@ -132,9 +137,42 @@ Item {
             keyClick(Qt.Key_Return)
             tryCompare(dialog(), "visible", false)
             compare(pluginsProbe.calls, ["importConfirmed:" + dir + "/plugin.json"])
+            // P-140：對話框開啟時看到的那一份的 id 與摘要一起帶回去
+            compare(pluginsProbe.confirmations, ["MyEq:abc123"])
             compare(Plugins.message, "重新啟動後生效。")
             verify(!Plugins.messageIsError)
             tryVerify(() => item("pluginsImport").activeFocus)
+        }
+
+        function test_changed_after_confirm() {
+            // P-140：確認之後外掛被改了，外掛管理拒絕，結果行寫原因、清單不變
+            const dir = pluginsProbe.makePluginFolder("thirdparty", true)
+            pluginsProbe.setInspection({ id: "MyEq", name: "我的等化器", official: false,
+                                         digest: "abc123" })
+            Plugins.importFile("file:///" + dir + "/plugin.json")
+            tryCompare(dialog(), "opened", true)
+            pluginsProbe.failNext("外掛在確認之後被改了，請再匯入一次")
+            keyClick(Qt.Key_Tab)
+            keyClick(Qt.Key_Return)
+            tryCompare(dialog(), "visible", false)
+            compare(pluginsProbe.confirmations, ["MyEq:abc123"])
+            compare(Plugins.message, "外掛在確認之後被改了，請再匯入一次")
+            verify(Plugins.messageIsError)
+            verify(findChild(plugins, "pluginState-MyEq") === null)
+        }
+
+        function test_reconfirm_not_importable() {
+            // P-144：現在的內容不能確認（例：檔案太大）時直接寫原因，不開 S-20
+            const dir = pluginsProbe.makePluginFolder("ChangedEq", true)
+            const reason = "外掛的檔案 big.bin 超過 256 MiB，不能確認"
+            pluginsProbe.setInspection({ id: "ChangedEq", name: "ChangedEq 外掛", official: false,
+                                         importable: false, reason: reason })
+            pluginsProbe.setPlugins([thirdParty("ChangedEq", "fileChanged", { folder: dir })])
+            mouseClick(item("pluginReconfirm-ChangedEq"))
+            compare(Plugins.message, reason)
+            verify(Plugins.messageIsError)
+            verify(!dialog().visible)
+            compare(pluginsProbe.calls, [])
         }
 
         function test_import_third_party_escape() {
@@ -181,11 +219,11 @@ Item {
             // 「檔案已變更」→「重新確認…」開重新確認版的 S-20，「確認並載入」後重新啟動才載入
             const dir = pluginsProbe.makePluginFolder("ChangedEq", true)
             pluginsProbe.setInspection({ id: "ChangedEq", name: "ChangedEq 外掛", type: "dsp",
-                                         version: "1.2.0", official: false })
+                                         version: "1.2.0", official: false, digest: "def456" })
             pluginsProbe.setPlugins([thirdParty("ChangedEq", "fileChanged", { folder: dir })])
             mouseClick(item("pluginReconfirm-ChangedEq"))
             tryCompare(dialog(), "opened", true)
-            compare(dialog().title, "重新確認第三方外掛「ChangedEq 外掛」")
+            compare(dialog().title,"重新確認第三方外掛「ChangedEq 外掛」")
             compare(item("thirdPartyFolder").text.replace(/\\/g, "/"), dir)
             compare(focused().text, "取消")
             keyClick(Qt.Key_Tab)
@@ -194,6 +232,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryCompare(dialog(), "visible", false)
             compare(pluginsProbe.calls, ["reconfirm:ChangedEq"])
+            compare(pluginsProbe.confirmations, ["ChangedEq:def456"])
             compare(item("pluginPending-ChangedEq").text, "重新啟動後啟用")
             verify(!item("pluginReconfirm-ChangedEq").visible)
             // 取消時不做任何事，焦點回到「重新確認…」

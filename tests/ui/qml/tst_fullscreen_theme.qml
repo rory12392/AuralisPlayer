@@ -22,13 +22,13 @@ Item {
         name: "FullscreenTheme"
         when: windowShown
 
-        // Void 與 Paper 的值（DESIGN §2.2）
-        readonly property color voidBg: "#050505"
-        readonly property color voidLineStrong: "#666666"
-        readonly property color voidAmber: "#e0a34a"
-        readonly property color paperBg: "#f4f2ee"
-        readonly property color paperLineStrong: "#7a756c"
-        readonly property color paperAmber: "#8f5810"
+        // Void 與 Paper 的值（開始時從 Theme 讀，不另抄色碼）
+        property color voidBg
+        property color voidLineStrong
+        property color voidAmber
+        property color paperBg
+        property color paperLineStrong
+        property color paperAmber
 
         property string originalMode
 
@@ -44,6 +44,15 @@ Item {
 
         function initTestCase() {
             originalMode = ThemeController.mode
+            ThemeController.overrideMode("void")
+            voidBg = Theme.bg
+            voidLineStrong = Theme.lineStrong
+            voidAmber = Theme.amber
+            ThemeController.overrideMode("paper")
+            paperBg = Theme.bg
+            paperLineStrong = Theme.lineStrong
+            paperAmber = Theme.amber
+            verify(!Qt.colorEqual(voidBg, paperBg))
             nowPlayingProbe.addFixture("fullscreen", "test/fullscreen", "FullscreenPageFixture.qml", 950)
         }
 
@@ -135,8 +144,7 @@ Item {
             sameColor(slider.background.children[0].color, paperLineStrong, "Slider 軌道")
             sameColor(slider.background.children[1].color, paperAmber, "Slider 已播段")
             sameColor(item("fixtureFullscreenTag").dotColor, paperAmber, "StatusTag 指示點")
-            sameColor(Theme.fsInk, Theme.ink, "fsInk 跟著有效主題")
-            sameColor(Theme.fsAmber, paperAmber, "fsAmber 跟著有效主題")
+            sameColor(Theme.amber, paperAmber, "amber 跟著有效主題")
             waitForRendering(shell)
             grabImage(shell).save(testTmpDir + "/t-121-fullscreen-light.png")
 

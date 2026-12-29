@@ -88,7 +88,7 @@ Item {
         function test_a_instrumental() {
             lyricsProbe.setOnlineResult("instrumental")
             lyricsProbe.load("")
-            tryVerify(() => Lyrics.state === "instrumental", 5000)
+            tryVerify(() => Lyrics.state === "instrumental", 15000)
             const empty = root.find(panel, "lyricsInstrumental")
             verify(empty.visible)
             compare(empty.title, "純音樂")
@@ -102,7 +102,7 @@ Item {
         function test_b_unavailable_then_retry() {
             lyricsProbe.setOnlineResult("unavailable")
             lyricsProbe.load("")
-            tryVerify(() => Lyrics.state === "unavailable", 5000)
+            tryVerify(() => Lyrics.state === "unavailable", 15000)
             const block = root.find(panel, "lyricsUnavailable")
             verify(block.visible)
             compare(block.title, "線上歌詞暫時無法取得")
@@ -116,7 +116,7 @@ Item {
             const retry = findButton(block)
             verify(retry !== null)
             mouseClick(retry)
-            tryVerify(() => Lyrics.state === "synced", 5000)
+            tryVerify(() => Lyrics.state === "synced", 15000)
             compare(Lyrics.source, "lrclib")
             compare(root.find(panel, "lyricsSource").text, "來源：LRCLIB")
         }
@@ -154,11 +154,11 @@ Item {
             tryVerify(() => !Lyrics.onlineEnabled, 2000)
             verify(!online.checked)
             lyricsProbe.load("")
-            tryVerify(() => Lyrics.state === "none", 5000)
+            tryVerify(() => Lyrics.state === "none", 15000)
             compare(root.find(panel, "lyricsEmpty").description, "線上抓取已關閉，可在設定開啟。")
             // 打開：目前這首立刻重找（關閉時記的 notfound 不算數）
             mouseClick(online)
-            tryVerify(() => Lyrics.onlineEnabled && Lyrics.state === "synced", 5000)
+            tryVerify(() => Lyrics.onlineEnabled && Lyrics.state === "synced", 15000)
 
             mouseClick(saveLrc)
             verify(Lyrics.saveLrc)

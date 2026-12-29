@@ -5,9 +5,14 @@
 //   AURALIS_PERF_RUNS     量測次數（預設 5，取中位數；另外先暖機一次）
 // 第一次執行時把它掃進測試暫存的資料庫（約幾分鐘），之後沿用。
 // 同一個資料庫也量資料夾頁（S-06，T-23）的樹與曲目讀取。
+#include "fake_playback_service.h"
 #include "folder_tree.h"
 #include "lib_test_helpers.h"
+#include "library_search_provider.h"
+#include "palette/palette_controller.h"
 #include "search_controller.h"
+#include "ui/search_hub.h"
+#include "ui/ui_registry_impl.h"
 
 #include <QDir>
 #include <QFile>
@@ -138,6 +143,96 @@ TEST_CASE("AC-09-1：4 萬首中輸入關鍵字後 200 毫秒內顯示結果（s
         INFO(c.name << "：中位數 " << m << " ms，門檻 " << kTargetMs << " ms");
         CHECK(m <= kTargetMs);
     }
+}
+
+// 指令面板的搜尋提供者（S-23，T-236）：從呼叫到兩組結果都回覆的耗時，一次量一種搜尋字
+TEST_CASE("AC-37-3：4 萬首時搜尋提供者從呼叫到回覆 200 毫秒內（search，指令面板）") {
+    ensureApp();
+    const QString dbPath = perfDatabase();
+    core::LibraryQueryImpl library(dbPath); // 只保存路徑的參考
+    FakePlaybackService playback;
+    SearchController search(library);
+    core::UiRegistryImpl ui;
+    core::NavigatorImpl navigator{ui};
+    mod::lib::LibrarySearchProvider source(library, playback, search, navigator);
+    const SearchProvider provider = source.provider();
+    for (const QString& text : {QStringLiteral("曲"), QStringLiteral("效能"),
+                                QStringLiteral("perf artist"), QStringLiteral("zzzz")}) {
+        std::vector<double> samples;
+        qsizetype groupCount = 0;
+        for (int run = 0; run <= 5; ++run) {
+            bool replied = false;
+            QElapsedTimer timer;
+            timer.start();
+            const std::function<bool()> expired = [] {
+                return false;
+            };
+            provider.search({text, 5, expired}, [&](const QList<SearchGroup>& groups) {
+                replied = true;
+                groupCount = groups.size();
+            });
+            REQUIRE(waitFor([&] { return replied; }, 5000));
+            if (run > 0) { // 第 0 次是暖機
+                samples.push_back(static_cast<double>(timer.nsecsElapsed()) / 1e6);
+            }
+        }
+        const double m = median(samples);
+        const double worst = *std::max_element(samples.begin(), samples.end());
+        std::printf("搜尋提供者「%s」：中位數 %.1f ms、最慢 %.1f ms，%lld 組\n", qPrintable(text),
+                    m, worst, static_cast<long long>(groupCount));
+        INFO(text.toStdString() << "：中位數 " << m << " ms，門檻 " << kTargetMs << " ms");
+        CHECK(m <= kTargetMs);
+    }
+    source.shutdown();
+}
+
+// 指令面板（S-23，T-240）：從按鍵（setText）到結果的列進到面板的模型，含去抖；每種搜尋字 10 次
+TEST_CASE("AC-37-3：4 萬首時按鍵到結果出現在指令面板 200 毫秒內（search，palette）") {
+    ensureApp();
+    const QString dbPath = perfDatabase();
+    core::LibraryQueryImpl library(dbPath); // 只保存路徑的參考
+    FakePlaybackService playback;
+    SearchController search(library);
+    core::UiRegistryImpl registry;
+    core::NavigatorImpl navigator{registry};
+    mod::lib::LibrarySearchProvider source(library, playback, search, navigator);
+    registry.addSearchProvider(source.provider());
+    core::SearchHub hub{registry};
+    ui::PaletteController palette{registry, hub};
+    palette.open();
+    for (const QString& text : {QStringLiteral("曲"), QStringLiteral("效能"),
+                                QStringLiteral("perf artist"), QStringLiteral("zzzz")}) {
+        std::vector<double> samples;
+        for (int run = 0; run <= 10; ++run) {
+            palette.setText({});
+            REQUIRE(palette.countText().isEmpty());
+            // 一個字一個字打，從最後一個按鍵算；筆數（沒有結果時「0 筆」）和列一起換
+            for (qsizetype i = 1; i < text.size(); ++i) {
+                palette.setText(text.first(i));
+                waitFor([] { return false; }, kKeystrokeGapMs);
+            }
+            int updates = 0;
+            const auto counter =
+                QObject::connect(&palette, &ui::PaletteController::rowsChanged, [&] { ++updates; });
+            QElapsedTimer timer;
+            timer.start();
+            palette.setText(text);
+            REQUIRE(waitFor([&] { return updates > 0 && !palette.countText().isEmpty(); }, 5000));
+            const double ms = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+            QObject::disconnect(counter);
+            if (run > 0) { // 第 0 次是暖機
+                samples.push_back(ms);
+            }
+        }
+        const double m = median(samples);
+        const double worst = *std::max_element(samples.begin(), samples.end());
+        std::printf("指令面板「%s」：中位數 %.1f ms、最慢 %.1f ms，%s\n", qPrintable(text), m,
+                    worst, qPrintable(palette.countText()));
+        INFO(text.toStdString() << "：中位數 " << m << " ms，門檻 " << kTargetMs << " ms");
+        CHECK(m <= kTargetMs);
+    }
+    palette.close();
+    source.shutdown();
 }
 
 // 資料夾頁（S-06，T-23）：4 萬首時打開資料夾樹（一層一層讀 folders 表＋檢查每個資料夾在不在）

@@ -5,6 +5,8 @@ auralis_add_module(auralis_mod_hires_output
         dff_parser.cpp
         dop_sink.cpp
         dop_sink.h
+        dsd_decimator.cpp
+        dsd_decimator.h
         dsd_file.cpp
         dsd_file.h
         dsd_source.cpp

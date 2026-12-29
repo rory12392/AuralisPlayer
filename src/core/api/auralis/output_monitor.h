@@ -46,7 +46,7 @@ public:
 
     /// 開始讀之前登記、不讀時取消（例：視覺化關閉、模組 stop()），每次 addReader() 對一次
     /// removeReader()。沒有任何讀者時核心不複製資料；登記後從下一個解碼區塊起複製，要等它送進
-    /// 裝置才讀得到（解碼超前約 0.5 秒，這段時間 read() 回報 Unavailable）。
+    /// 裝置才讀得到（約解碼超前的長度，這段時間 read() 回報 Unavailable）。
     /// 模組 stop() 之後或 start() 丟例外時，核心收回這個模組還沒取消的讀者；removeReader()
     /// 只取消這個模組自己登記過的。
     virtual void addReader() noexcept = 0;

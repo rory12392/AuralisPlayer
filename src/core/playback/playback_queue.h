@@ -10,7 +10,7 @@
 namespace auralis::core {
 
 /// 播放佇列的內容與順序規則（隨機、重複）。PlaybackServiceImpl 在 UI 執行緒改它；
-/// 下一首提供者在解碼執行緒讀它（nextAfter），所以每個方法都拿內部的鎖。
+/// 下一首提供者在引擎的準備執行緒讀它（nextAfter），所以每個方法都拿內部的鎖。
 class PlaybackQueue {
 public:
     using RepeatMode = PlaybackService::RepeatMode;

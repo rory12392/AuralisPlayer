@@ -46,7 +46,7 @@ SettingsSection {
             }
             Text {
                 width: parent.width
-                text: qsTr("原生 DSD 只能用在 ASIO；轉 PCM 不是位元完美。播放中切換會從目前位置繼續。")
+                text: qsTr("原生 DSD 只能用在 ASIO®；轉 PCM 不是位元完美。播放中切換會從目前位置繼續。")
                 font: Theme.small
                 color: Theme.inkMuted
                 wrapMode: Text.Wrap
@@ -126,5 +126,14 @@ SettingsSection {
         font: Theme.small
         color: Theme.signal
         wrapMode: Text.Wrap
+    }
+
+    // 這一區寫到 ASIO，分區各自顯示之後這裡也要有商標標示（T-233）。放進視窗才載入：
+    // 標示要讀 Plugins，只載入這個元件的模組測試沒有接上它
+    Loader {
+        objectName: "dsdAsioTrademark"
+        width: section.width
+        active: section.Window.window !== null
+        sourceComponent: AsioTrademark {}
     }
 }

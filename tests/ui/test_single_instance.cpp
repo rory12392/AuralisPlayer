@@ -67,3 +67,33 @@ TEST_CASE("AC-11-5：同一個資料夾只有一個主要的執行個體，第�
     SingleInstance lonely(uniqueKey());
     REQUIRE(lonely.isPrimary());
 }
+
+TEST_CASE("P-135：問有沒有主要的執行個體，不佔用也不送資料") {
+    const QString key = uniqueKey();
+    CHECK_FALSE(SingleInstance::hasPrimary(key));
+    QObject receiver;
+    QList<QStringList> received;
+    {
+        // 問過之後照樣搶得到管道
+        SingleInstance primary(key);
+        REQUIRE(primary.isPrimary());
+        // 還沒開始接收（主視窗建立中）、有人連著時都算有
+        CHECK(SingleInstance::hasPrimary(key));
+        CHECK(SingleInstance::hasPrimary(key.toLower()));
+        CHECK_FALSE(SingleInstance::hasPrimary(uniqueKey()));
+        const SingleInstance second(key);
+        CHECK(second.forward({QStringLiteral("D:\\a.flac")}));
+        CHECK(SingleInstance::hasPrimary(key));
+
+        primary.listen(&receiver, [&received](const QStringList& got) { received.append(got); });
+        REQUIRE(waitUntil([&received] { return received.size() == 1; }));
+        for (int i = 0; i < 20; ++i) {
+            CHECK(SingleInstance::hasPrimary(key));
+        }
+        // 問不會變成一則訊息，之後送的照樣收得到
+        CHECK(second.forward({QStringLiteral("D:\\b.flac")}));
+        REQUIRE(waitUntil([&received] { return received.size() == 2; }));
+        CHECK(received.last() == QStringList{QStringLiteral("D:\\b.flac")});
+    }
+    CHECK_FALSE(SingleInstance::hasPrimary(key));
+}

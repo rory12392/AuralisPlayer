@@ -176,8 +176,8 @@ Item {
         function test_f_light_backdrop_without_cover() {
             loadCover("")
             Lyrics.setFullscreenTheme("light")
-            verify(Qt.colorEqual(page.backdrop, "#f4f2ee"))
-            tryVerify(() => Qt.colorEqual(root.find(page, "fsBackdrop").color, "#f4f2ee"), 2000)
+            verify(Qt.colorEqual(page.backdrop, Theme.bg))
+            tryVerify(() => Qt.colorEqual(root.find(page, "fsBackdrop").color, Theme.bg), 2000)
         }
 
         function test_g_light_backdrop_follows_cover() {
@@ -185,7 +185,7 @@ Item {
             loadCover("0000ff")
             const light = ThemeController.lightBackdrop("#0000ff")
             verify(Qt.colorEqual(page.backdrop, light))
-            verify(!Qt.colorEqual(light, "#f4f2ee"))
+            verify(!Qt.colorEqual(light, Theme.bg))
             // 換歌照舊以 motionTint 過渡
             tryVerify(() => Qt.colorEqual(root.find(page, "fsBackdrop").color, light), 3000)
         }

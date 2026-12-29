@@ -30,6 +30,7 @@ using auralis::test::encodeFile;
 using auralis::test::FakeDevice;
 using auralis::test::FakeEndpoints;
 using auralis::test::fastCapture;
+using auralis::test::flushToDisk;
 using auralis::test::makeNoise;
 using auralis::test::MemorySource;
 using auralis::test::startsWithThenSilence;
@@ -142,12 +143,16 @@ bool allZero(const QByteArray& data) {
 QString makeFlac(const AudioFormat& format, int frames, quint32 seed, QByteArray& data) {
     const QString dir = QString::fromUtf8(AURALIS_TEST_TMP) + QStringLiteral("/t07-gapless");
     QDir().mkpath(dir);
-    const QString path =
-        dir + QStringLiteral("/noise-%1-%2-%3.flac").arg(format.rate).arg(format.bits).arg(seed);
+    const QString path = dir + QStringLiteral("/noise-%1-%2-%3-%4.flac")
+                                   .arg(format.rate)
+                                   .arg(format.bits)
+                                   .arg(seed)
+                                   .arg(frames);
     data = makeNoise(format, frames, seed);
     const QString why = encodeFile(path, "flac", "flac", format, data);
     INFO(why.toStdString());
     REQUIRE(why.isEmpty());
+    REQUIRE(flushToDisk(path));
     return path;
 }
 
@@ -160,9 +165,10 @@ TEST_CASE("AC-05-1：同格式兩首 FLAC 相接，送到裝置的資料等於�
         int framesA;
         int framesB;
     };
-    // 第一組比 5 秒長（剩 5 秒時預開）；第二組很短（第一個區塊就預開）
+    // 前兩組不到 30 秒，第一個區塊就預開，第二組比緩衝短；第三組播到一半（剩 30 秒）才預開
     const auto c =
-        GENERATE(Case{44100, 16, 44100 * 6 + 123, 44100 * 2 + 77}, Case{96000, 24, 9000, 13001});
+        GENERATE(Case{44100, 16, 44100 * 6 + 123, 44100 * 2 + 77}, Case{96000, 24, 9000, 13001},
+                 Case{44100, 16, 44100 * 32 + 123, 44100 * 2 + 77});
     const AudioFormat format = pcm(c.rate, c.bits);
     CAPTURE(c.rate, c.bits);
     QByteArray a;
@@ -181,7 +187,7 @@ TEST_CASE("AC-05-1：同格式兩首 FLAC 相接，送到裝置的資料等於�
     PlaybackEngine engine(chain);
     engine.setNextTrackProvider(&provider);
     CaptureBackend::Options options = fastCapture();
-    options.maxCaptureSeconds = 12;
+    options.maxCaptureSeconds = 40;
     CaptureBackend capture(options);
     REQUIRE(engine.play(EngineTrack{std::move(sourceA).value(), 0, -1, 1}, capture).hasValue());
     REQUIRE(waitUntilFinished(engine));

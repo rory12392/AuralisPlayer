@@ -6,8 +6,8 @@
 
 | 項目 | 檔案 | 來源 | 授權 | 修改 |
 |---|---|---|---|---|
-| Jost（可變字重） | `src/ui/fonts/Jost-VariableFont_wght.ttf` | Google Fonts 倉庫 `ofl/jost/Jost[wght].ttf`（2026-11-11 下載）；作者 The Jost Project Authors | SIL Open Font License 1.1，全文 `src/ui/fonts/OFL-Jost.txt` | 無（只改檔名） |
-| IBM Plex Mono Light、Regular | `src/ui/fonts/IBMPlexMono-Light.ttf`、`IBMPlexMono-Regular.ttf` | Google Fonts 倉庫 `ofl/ibmplexmono/`（2026-11-11 下載）；IBM Corp. | SIL Open Font License 1.1（保留字型名稱「Plex」），全文 `src/ui/fonts/OFL-IBMPlexMono.txt` | 無 |
+| Michroma Regular（1.100） | `src/ui/fonts/Michroma-Regular.ttf` | Google Fonts 倉庫 `ofl/michroma/Michroma-Regular.ttf`（commit `d50d12f1`，2026-12-26 下載）；作者 The Michroma Project Authors | SIL Open Font License 1.1（沒有保留字型名稱；`OFL.txt` 與字型內嵌的授權欄位一致），全文 `src/ui/fonts/OFL-Michroma.txt` | 無 |
+| JetBrains Mono（可變字重，2.211） | `src/ui/fonts/JetBrainsMono-VariableFont_wght.ttf` | Google Fonts 倉庫 `ofl/jetbrainsmono/JetBrainsMono[wght].ttf`（commit `d50d12f1`，2026-12-26 下載）；作者 The JetBrains Mono Project Authors | SIL Open Font License 1.1（沒有保留字型名稱；`OFL.txt` 與字型內嵌的授權欄位一致），全文 `src/ui/fonts/OFL-JetBrainsMono.txt` | 無（只改檔名） |
 
 字型以 Qt 資源編進程式，不單獨販售；OFL 要求散布時附上授權全文：打包時兩份 OFL 照原樣放進 zip 的 `licenses/`（T-98）。
 

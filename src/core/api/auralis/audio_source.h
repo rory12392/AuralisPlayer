@@ -1,6 +1,7 @@
 #pragma once
 
 #include <auralis/audio_format.h>
+#include <auralis/file_content.h>
 #include <auralis/result.h>
 #include <auralis/track_ref.h>
 
@@ -12,7 +13,8 @@
 
 namespace auralis {
 
-/// 一個開啟中的音源（一個檔案或一首子曲目）。由解碼執行緒擁有與呼叫，可以 I/O 與配置記憶體；
+/// 一個開啟中的音源（一個檔案或一首子曲目）。播放時由準備執行緒（開啟、移到起點、關閉）與解碼
+/// 執行緒（解碼、跳轉）輪流擁有，同一時間只有一條執行緒碰它；可以 I/O 與配置記憶體，
 /// 不在即時音訊執行緒呼叫。整數來源交出原始位元深度與取樣率的樣本，不轉浮點、不重取樣。
 class IAudioSource {
 public:
@@ -38,8 +40,23 @@ public:
     /// 支援的副檔名，小寫、不含點，例：{"dsf", "dff"}。
     virtual QStringList extensions() const = 0;
     /// 開啟檔案；格式不支援或檔案損毀時回傳 Error（message 給日誌，介面文字由呼叫端另外組）。
-    /// 在解碼執行緒呼叫。
+    /// 在可以 I/O 的背景執行緒呼叫（播放服務的開檔工作、引擎的準備執行緒、背景分析），
+    /// 不同的檔案可能同時有好幾條執行緒在開。
     virtual Result<std::unique_ptr<IAudioSource>> open(const QString& path) = 0;
+
+    /// 能不能用 openContent() 從記憶體開；預設不能，呼叫端照一般方式用 open()。
+    /// 任何執行緒都能呼叫。
+    virtual bool acceptsContent() const { return false; }
+    /// 從已經讀進記憶體的檔案內容開啟，格式、樣本、錯誤都和 open() 相同（US-32）。
+    /// path 只用來判斷副檔名與寫日誌，實作不能再開這個檔。音源持有 content 直到關閉。
+    /// 執行緒同 open()；同一份 content 可以同時開好幾個音源。
+    virtual Result<std::unique_ptr<IAudioSource>>
+    openContent(const QString& path, std::shared_ptr<const FileContent> content) {
+        Q_UNUSED(path);
+        Q_UNUSED(content);
+        return Error{QStringLiteral("這個音源不支援從記憶體開啟"), 0,
+                     QStringLiteral("ISourceFactory::openContent")};
+    }
 };
 
 /// 音源註冊表：副檔名 → 工廠。同一個副檔名時，模組註冊的優先於核心的 FFmpeg 音源，

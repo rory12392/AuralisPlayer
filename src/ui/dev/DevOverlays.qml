@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 
-// 元件展示頁「浮層」：Dialog、Menu／MenuItem、ToolTip、通知列（NoticeBar 在播放列上方，由 Notifier 驅動）。
+// 元件展示頁「浮層」：Dialog、Menu／MenuItem、CommandPalette、ToolTip、通知列（NoticeBar 在播放列上方，由 Notifier 驅動）。
 // 開頁參數 open=menu、open=trackmenu 或 open=dialog 時直接打開，截圖用。
 Flow {
     id: section
@@ -111,6 +111,18 @@ Flow {
                     color: Theme.ink
                 }
             }
+        }
+    }
+
+    // 面板本身在主視窗殼裡（整個程式只有一個），這裡只打開它
+    Panel {
+        width: section.columnWidth
+        title: "CommandPalette"
+        Row {
+            spacing: Theme.space2
+            Button { text: qsTr("常用指令"); onClicked: PaletteModel.open() }
+            Button { text: qsTr("有結果"); onClicked: PaletteModel.open(qsTr("設定")) }
+            Button { text: qsTr("沒有結果"); onClicked: PaletteModel.open("zzzz") }
         }
     }
 

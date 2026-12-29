@@ -19,4 +19,13 @@ bool removeTreeNoFollow(const QString& base, const QString& path);
 /// 執行緒：任何執行緒。
 bool moveNoFollow(const QString& base, const QString& from, const QString& to);
 
+/// 把 source（一般路徑，只讀）的內容複製成 base 底下的新檔 to（P-150）。to 的上層資料夾不在時一起
+/// 建；從 base 往下每一層都相對於上一層開著的 handle 開或建，不經過路徑字串：中間任何一層是
+/// 重新解析點、to 已存在（包含連結）時不做、不覆寫。內容超過 maxBytes 時停下來。
+/// 只複製內容，不帶屬性、時間與替代資料流。成功時回傳複製的位元組數；失敗時回傳 -1，
+/// 寫到一半的檔案會刪掉（建好的空資料夾留給呼叫端清）。base 要已經存在。
+/// 執行緒：任何執行緒。
+qint64 copyFileNoFollow(const QString& base, const QString& source, const QString& to,
+                        qint64 maxBytes);
+
 } // namespace auralis::core

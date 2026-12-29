@@ -228,6 +228,23 @@ Flow {
 
     Panel {
         width: section.columnWidth
+        title: "WaveformSeek"
+        Column {
+            id: waveforms
+            // 展示用的輪廓：前後淡入淡出、中間起伏
+            readonly property var peaks: Uint8Array.from({ length: 1000 }, (_, i) =>
+                255 * Math.min(1, i / 60, (1000 - i) / 90)
+                * (0.35 + 0.6 * Math.abs(Math.sin(i / 47) * Math.cos(i / 5)))).buffer
+            width: parent.width
+            spacing: Theme.space3
+            WaveformSeek { width: parent.width; label: qsTr("有輪廓"); peaks: waveforms.peaks; value: 0.42 }
+            WaveformSeek { width: parent.width; label: qsTr("沒有輪廓"); value: 0.42 }
+            WaveformSeek { width: parent.width; label: qsTr("停用"); peaks: waveforms.peaks; value: 0.42; enabled: false }
+        }
+    }
+
+    Panel {
+        width: section.columnWidth
         title: "Slider centered"
         Column {
             width: parent.width
@@ -257,6 +274,18 @@ Flow {
         Tabs {
             width: parent.width
             model: [qsTr("正在播放"), qsTr("歌詞"), qsTr("佇列 12")]
+        }
+    }
+
+    Panel {
+        width: section.columnWidth
+        title: "TopTabs"
+        TopTabs {
+            id: topTabsDemo
+            model: [{ id: "", title: qsTr("音樂") }, { id: "signal", title: qsTr("訊號") },
+                    { id: "settings", title: qsTr("設定") }]
+            current: ""
+            onActivated: id => topTabsDemo.current = id
         }
     }
 }

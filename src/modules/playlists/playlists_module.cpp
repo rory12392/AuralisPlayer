@@ -73,6 +73,8 @@ public:
         host.ui().addTrackMenuSection(
             {QStringLiteral("playlists/add"), QString(),
              QUrl(QStringLiteral("qrc:/qt/qml/Auralis/Pl/PlaylistTrackMenuSection.qml")), 10});
+        // 指令面板的「播放清單」一組（T-237）；核心在 stop() 之前收回
+        host.ui().addSearchProvider(m_controller->searchProvider());
     }
     void stop() noexcept override {
         // 核心在模組停止後先解構音樂庫與資料庫，最後才是 JobRunner；播放清單儲存也隨模組刪掉。

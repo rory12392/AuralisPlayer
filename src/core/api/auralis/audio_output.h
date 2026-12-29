@@ -73,6 +73,19 @@ public:
     /// 輸出路徑本身會改變訊號時的原因（例：WASAPI 共享經 Windows 混音器，「共享模式」），
     /// 列進輸出狀態的非位元完美原因（AC-02-3）；不改變訊號的路徑回傳空字串。非即時執行緒呼叫。
     virtual QString signalChange() const { return {}; }
+
+    /// 想要的裝置緩衝長度（毫秒）；0 是裝置預設。下一次 open() 才生效，要在它之前呼叫
+    /// （和 open() 同樣的執行緒規則）。回傳這個後端會不會照著用：
+    /// 長度由驅動或系統決定的後端（ASIO、共享模式）不用覆寫，回傳 false，上層就不為了它重開裝置。
+    virtual bool setDeviceBufferMs(int milliseconds) {
+        (void)milliseconds;
+        return false;
+    }
+    /// 開啟中的裝置緩衝的實際長度（毫秒）；不知道或沒開啟時 -1（引擎改用 render() 的框數推算）。
+    /// open() 成功之後、close() 之前在同一條執行緒讀。
+    virtual double bufferMs() const { return -1; }
+    /// 裝置不接受 setDeviceBufferMs() 要的長度，這次開啟退回了裝置預設。讀的時機同 bufferMs()。
+    virtual bool bufferFellBack() const { return false; }
 };
 
 /// 一個可選的輸出裝置。
@@ -114,6 +127,8 @@ public:
     /// 設定 DSD 包裝器（DoP、原生 DSD、轉 PCM 由包裝器自己依設定決定）；nullptr 表示不能播 DSD。
     /// 從下一首開始生效。
     virtual void setDsdSink(std::shared_ptr<DsdSink> sink) = 0;
+    /// 設定把 DSD 轉成浮點 PCM 的實作（DSD 重新調變用）；nullptr 表示沒有。從下一次開始播放生效。
+    virtual void setDsdToPcm(std::shared_ptr<DsdToPcm> converter) { (void)converter; }
 
 protected:
     OutputRegistry() = default;

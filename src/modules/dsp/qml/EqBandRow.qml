@@ -16,7 +16,8 @@ Item {
 
     readonly property var values: Equalizer.bands[band] ?? ({})
     readonly property int number: band + 1
-    readonly property color textColor: values.enabled ? Theme.ink : Theme.inkMuted
+    // 內建的「平坦」不能改：整張表停用，段號與增益讀數和 NumberField 一樣用停用色
+    readonly property color textColor: !enabled ? Theme.inkFaint : values.enabled ? Theme.ink : Theme.inkMuted
 
     objectName: "eqBandRow" + band
     implicitHeight: Theme.rowHeightCompact
@@ -39,6 +40,8 @@ Item {
                 id: enabledBox
                 objectName: "eqBandEnabled" + row.band
                 anchors.verticalCenter: parent.verticalCenter
+                // Checkbox 的方框對齊文字第一行（靠上），往下移到和同一列的數值置中
+                anchors.verticalCenterOffset: (Theme.hitMin - Theme.lineBody) / 2
                 checked: row.values.enabled === true
                 Accessible.name: qsTr("第 %1 段 啟用").arg(row.number)
                 onToggled: {

@@ -1,5 +1,6 @@
 #include "albums_model.h"
 
+#include "album_jump.h"
 #include "track_text.h"
 
 #include <auralis/cover_service.h>
@@ -76,6 +77,13 @@ QHash<int, QByteArray> AlbumsModel::roleNames() const {
             {TrackCountRole, "trackCount"}, {DurationTextRole, "durationText"},
             {FormatTextRole, "formatText"}, {CoverUrlRole, "coverUrl"},
             {TracksRole, "tracks"}};
+}
+
+int AlbumsModel::nextStartingWith(int from, int key, bool byArtist) const {
+    // 這些鍵的 Qt.Key 就是 ASCII 字元
+    return key > 0 && key < 0x80
+               ? nextAlbumStartingWith(m_albums, from, static_cast<char16_t>(key), byArtist)
+               : -1;
 }
 
 void AlbumsModel::update(QList<AlbumEntry> albums) {

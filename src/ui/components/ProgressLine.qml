@@ -37,7 +37,7 @@ Item {
                 from: -bar.width
                 to: line.width
                 duration: Theme.motionTint * 2
-                easing.type: Easing.InOutQuad
+                easing.bezierCurve: Theme.easeStandard
             }
         }
     }

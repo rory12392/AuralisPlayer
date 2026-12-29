@@ -5,5 +5,6 @@
         <file>0002_track_bitrate_added.sql</file>
         <file>0003_eq_presets.sql</file>
         <file>0004_play_events.sql</file>
+        <file>0005_waveform_cache.sql</file>
     </qresource>
 </RCC>

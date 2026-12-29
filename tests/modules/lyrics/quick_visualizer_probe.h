@@ -5,6 +5,8 @@
 // （雙聲道相同，48 kHz）；狀態由 QML 經 visualizerProbe.setSignal 指定。
 // 探針另外讀模組設定（LYR/visualizer）與「重新啟動後」的模式
 // （用同一份設定新建一個 VisualizerView）。
+#include "shell/core_bindings.h"
+#include "shell/low_interference_controller.h"
 #include "visualizer_view.h"
 
 #include <auralis/module_settings.h>
@@ -28,6 +30,7 @@ public:
     void removeReader() noexcept override { --readers; }
     OutputMonitorBlock read(qint64 frames, std::vector<float>& samples) override {
         OutputMonitorBlock block;
+        ++reads;
         block.state = state;
         block.generation = generation;
         samples.clear();
@@ -52,6 +55,7 @@ public:
 
     static constexpr qint64 kRate = 48000;
     int readers = 0;
+    int reads = 0;
     OutputMonitorBlock::State state = OutputMonitorBlock::State::Stopped;
     quint64 generation = 1;
     qint64 now = 0;
@@ -89,6 +93,10 @@ public:
         }
     }
     Q_INVOKABLE int readers() const { return m_monitor.readers; }
+    /// 到現在讀了幾次輸出監看；登記期間每次 Visualizer.update() 剛好讀一次（T-226）。
+    Q_INVOKABLE int reads() const { return m_monitor.reads; }
+    /// 開始或結束暫緩，和主程式用同一個入口（T-226）。
+    Q_INVOKABLE void setDeferring(bool on) { ui::detail::lowInterference()->setDeferring(on); }
     Q_INVOKABLE QVariant storedMode() const {
         return m_settings.value(QStringLiteral("visualizer"), {});
     }

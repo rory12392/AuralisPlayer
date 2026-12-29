@@ -2,6 +2,7 @@
 // 音源依副檔名指定格式重開（AC-01-1）；副檔名和內容真的不符時照舊說明（AC-01-3）。
 // 測試檔在測試時產生到 .localdata\tmp\ 底下。
 #include "audio/ffmpeg_source.h"
+#include "memory_source_helpers.h"
 #include "signal_writer.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -219,6 +220,15 @@ TEST_CASE("AC-01-1：aiff 與 MPEG-TS 同分而無法決定的 16 位元 AIFF �
     CHECK(source.value()->format().rate == quint32{kRate});
     CHECK(source.value()->format().bits == 16);
     CHECK_FALSE(source.value()->format().isFloat);
+}
+
+TEST_CASE("AC-32-1：探測誤判的 WAV、AIFF 從記憶體開也依副檔名重開，樣本和從檔案開相同") {
+    const QString dir = caseDir("memory");
+    FfmpegSourceFactory factory;
+    writeBytes(dir + QStringLiteral("/f64.wav"), floatWav());
+    writeBytes(dir + QStringLiteral("/s16.aiff"), intAiff());
+    auralis::test::checkSameWithSeeks(factory, dir + QStringLiteral("/f64.wav"));
+    auralis::test::checkSameWithSeeks(factory, dir + QStringLiteral("/s16.aiff"));
 }
 
 TEST_CASE("AC-01-3：Wave64 存成 .wav 時依副檔名重開也失敗，照舊說明內容不是 .wav") {

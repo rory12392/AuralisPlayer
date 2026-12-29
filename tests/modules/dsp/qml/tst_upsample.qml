@@ -236,6 +236,56 @@ Item {
             verify(!status().visible)
         }
 
+        // DSD 重新調變（US-31）：外掛做不到時沒有這一列（AC-31-4）；做得到時升頻開著才能勾，
+        // 勾了換一個收 DSD 的轉換器，狀態行寫三個速率，面板去掉「目前這首」（AC-31-2）
+        function test_l_remodulate() {
+            const row = find(settings, "upsampleRemodulateRow")
+            const box = find(settings, "upsampleRemodulate")
+            const note = find(settings, "upsampleRemodulateNote")
+            verify(!row.visible)
+            compare(row.height, 0)
+            upProbe.setPluginDsd(true)
+            upProbe.restart(["official"], "enabled", false, "")
+            verify(row.visible)
+            verify(!box.enabled && !box.checked)
+            compare(box.Accessible.name, "開啟 DSD 重新調變")
+            verify(note.text.endsWith("開啟後 DSD 不再是位元完美。開啟升頻後才能使用。"))
+            Upsample.enabled = true
+            verify(box.enabled && !box.checked)
+            verify(note.text.endsWith("開啟後 DSD 不再是位元完美。"))
+            verify(!upProbe.acceptsDsd())
+            waitForRendering(settings)
+            mouseClick(box)
+            verify(box.checked && Upsample.remodulateDsd)
+            verify(upProbe.acceptsDsd())
+            keyClick(Qt.Key_Space)
+            verify(!box.checked && !upProbe.acceptsDsd())
+            keyClick(Qt.Key_Space)
+            verify(box.checked)
+            upProbe.convert(6, 2822400, 11289600)
+            compare(status().text, "目前這首 DSD64 → PCM 352.8 kHz → DSD256（重新調變）")
+            compare(panelStatus().text, "DSD64 → PCM 352.8 kHz → DSD256（重新調變）")
+            verify(!panelStatus().truncated)
+            // 截圖給人看（不比對）：960 與 1600 寬視窗的內容欄寬
+            const shots = [[680, "960x640"], [720, "1600x900"]]
+            for (const shot of shots) {
+                settingsFrame.width = shot[0]
+                settings.width = shot[0]
+                wait(300)
+                waitForRendering(settings)
+                verify(box.x + box.width <= settings.width)
+                let saved = false
+                settingsFrame.grabToImage(r => { saved = r.saveToFile(shotDir + "/t-223-" + shot[1] + ".png") })
+                tryVerify(() => saved, 3000)
+            }
+            settingsFrame.width = 680
+            settings.width = 680
+            upProbe.setPluginDsd(false)
+            Upsample.refreshRemodulation()
+            verify(!row.visible)
+            verify(!upProbe.acceptsDsd())
+        }
+
         // 外掛出錯（AC-20-7）：兩處一起取消勾選，通知列照規格寫，動作開設定頁的音訊處理分區
         function test_g_failure() {
             Upsample.enabled = true

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <auralis/rate_converter.h>
 #include <auralis/services.h>
 
 #include <optional>
@@ -21,7 +22,10 @@ struct EqInput {
 /// - PCM 曲目：來源取樣率（升頻在等化器之後，不影響）。
 /// - DSD 轉 PCM（輸出狀態的原因有「DSD 轉 PCM」，和進階輸出模組的判斷相同）：包裝器轉出的取樣率，
 ///   也就是裝置格式（DSD 曲目不升頻）。
-/// - DoP、原生 DSD：直通，沒有取樣率。
-std::optional<EqInput> eqInputFromStatus(const OutputStatus& status);
+/// - DSD 重新調變（US-31）：等化器接在中間的 PCM，用它的取樣率（AC-31-3）。
+/// - 其他 DoP、原生 DSD：直通，沒有取樣率。
+/// 服務先通知輸出狀態、再通知轉換狀態，呼叫端兩者改變時都要重算。
+std::optional<EqInput> eqInputFromStatus(const OutputStatus& status,
+                                         const RateConversionStatus& conversion);
 
 } // namespace auralis::mod::dsp

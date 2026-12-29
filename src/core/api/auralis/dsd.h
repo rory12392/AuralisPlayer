@@ -70,4 +70,24 @@ public:
     virtual bool convertsToPcm() const { return !reason().isEmpty(); }
 };
 
+/// 把 DSD 位元流轉成浮點 PCM，給「轉 PCM、處理、再調變回 DSD」的第一步用（US-31）。
+/// 和轉 PCM 的 DsdSink 不同：交出 double、不量化，後面還要經過處理器與轉換器。
+/// 由進階輸出模組提供。執行緒：除了建立與註冊，都在解碼執行緒。
+class DsdToPcm {
+public:
+    virtual ~DsdToPcm() = default;
+    DsdToPcm() = default;
+    DsdToPcm(const DsdToPcm&) = delete;
+    DsdToPcm& operator=(const DsdToPcm&) = delete;
+
+    /// 開始一首（可以配置記憶體）：之後轉成 pcmRate 的 PCM，聲道數不變，歷史重設成靜音。
+    /// 不支援這個組合時回傳 Error。
+    virtual Result<bool> open(const DsdFormat& format, quint32 pcmRate) = 0;
+    /// dsdFrames 個 DSD 樣本框最多會轉出幾個 PCM 樣本框（據此預先配置緩衝）。
+    virtual qint64 maxOutputFrames(qint64 dsdFrames) const noexcept = 0;
+    /// 轉換 dsdFrames 個 DSD 樣本框，交錯寫進 out（滿刻度是 ±1.0），回傳寫入的 PCM 樣本框數。
+    /// 不配置記憶體、不丟例外。
+    virtual qint64 convert(const std::byte* dsd, qint64 dsdFrames, double* out) noexcept = 0;
+};
+
 } // namespace auralis

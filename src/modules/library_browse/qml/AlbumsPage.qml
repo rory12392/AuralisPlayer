@@ -19,15 +19,14 @@ Item {
                                     && LibraryAlbums.count === 0
     readonly property string countText: LibraryAlbums.loaded
         ? qsTr("%1 張專輯").arg(Number(LibraryAlbums.count).toLocaleString(Qt.locale(), "f", 0)) : ""
-    // 主視窗的狀態列（PageArea）
-    property string statusText: countText
+    // 專輯數只寫在篩選列，主視窗的狀態列不重複（T-236），所以沒有 statusText。
     // 狀態列左側的選取說明（T-25，目前的檢視以 Binding 填入）
     property string statusTextLeft
 
     readonly property var views: ["grid", "list", "detail"]
     readonly property var sorts: ["added", "title", "artist", "year"]
 
-    // 頁面工具列（AppShell 放在搜尋框右邊）：檢視方式與排序
+    // 頁面工具列（內容區最上面一列）：檢視方式與排序
     property Component toolbar: Row {
         id: toolbarRow
         objectName: "albumsToolbar"
@@ -82,12 +81,13 @@ Item {
     function openAlbum(row) {
         const id = LibraryAlbums.albumIdAt(row)
         // 專輯詳細頁由 T-24 登記；還沒有時 open 回傳 false，不做事。
-        // 先記下捲動位置：返回或在詳細頁按「專輯」分頁時，這一頁重新建立後捲回原處（S-21，T-200）
+        // 先記下捲動位置：返回或在詳細頁按側欄「專輯」時，這一頁重新建立後捲回原處（S-21，T-200）
         if (id > 0) {
             const flick = page.albumsFlickable()
             if (flick)
                 LibraryTabs.setAlbumsScroll(flick.contentY)
-            Navigator.open("library/album", { albumId: id })
+            // from：詳細頁按「專輯」時才知道是返回（T-205）
+            Navigator.open("library/album", { albumId: id, from: "albums" })
         }
     }
 
@@ -178,9 +178,12 @@ Item {
         objectName: "albumsEmpty"
         visible: page.empty
         anchors { left: parent.left; right: parent.right; top: filterBar.bottom; bottom: parent.bottom }
-        title: qsTr("音樂庫裡還沒有專輯")
-        description: qsTr("加入音樂資料夾後，專輯會出現在這裡。")
-        actionText: qsTr("加入音樂資料夾")
+        // 第一張專輯還沒掃描出來：不請人加入資料夾
+        readonly property bool scanning: Library.scanning && !Library.scanDeferred
+        title: scanning ? qsTr("正在掃描音樂庫") : qsTr("音樂庫裡還沒有專輯")
+        description: scanning ? qsTr("掃描到的專輯會陸續出現在這裡。")
+                              : qsTr("加入音樂資料夾後，專輯會出現在這裡。")
+        actionText: scanning ? "" : qsTr("加入音樂資料夾")
         onAction: Library.chooseFolder()
     }
 

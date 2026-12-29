@@ -1,17 +1,63 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 
-// 主視窗骨架（介面規範 §4）：側欄、內容區（工具列、頁面、狀態列）、右側面板、播放列、通知列。
+// 主視窗骨架（介面規範 §4）：上排、側欄、內容區（頁面工具列、頁面、狀態列）、右側面板、播放列、通知列。
+// 側欄與右側面板只在音樂分頁；其他上排分頁（例：設定）的內容用整個寬度。
 // 頁面、側欄區塊與面板頁籤由 UiRegistry 登記、以 Loader 載入：載入失敗只讓那一塊顯示錯誤區塊。
+// 子項目的宣告順序就是 Tab 順序：上排 → 側欄 → 頁面工具列 → 內容 → 面板 → 播放列。
 Item {
     id: shell
 
     // 播放列的內容（主視窗放 shell/Playbar.qml）
     property url playbarSource
     readonly property bool fullscreen: Navigator.fullscreen
-    readonly property LoggingCategory log: LoggingCategory {
-        name: "auralis.ui"
+    // 目前頁不是登記的上排分頁時都屬於「音樂」
+    readonly property bool musicTab: Navigator.currentTopTab.length === 0
+    // 離開音樂分頁前最後開的音樂頁（id、params），按「音樂」時回到這裡
+    property var lastMusicPage: null
+
+    function rememberMusicPage() {
+        // 目前分頁的登記被收回時 currentTopTab 也是空的，那一頁已經不在，不能記成音樂頁
+        // 參數要複製：直接存 Navigator.params 的話，換頁後可能跟著變成新頁的參數
+        if (shell.musicTab && !shell.fullscreen && UiRegistry.pageIds.indexOf(Navigator.currentPage) >= 0)
+            shell.lastMusicPage = { id: Navigator.currentPage, params: Object.assign({}, Navigator.params) }
     }
+    // 切到音樂分頁；已經在音樂頁時不做事。沒有記住的頁面時照啟動的規則：還沒有音樂資料夾開歡迎頁，
+    // 否則開側欄第一頁
+    function showMusic() {
+        const pages = UiRegistry.pageIds
+        if (shell.musicTab && pages.indexOf(Navigator.currentPage) >= 0)
+            return
+        const last = shell.lastMusicPage
+        if (last !== null && pages.indexOf(last.id) >= 0)
+            Navigator.open(last.id, last.params)
+        else if (!Library.hasFolders && pages.indexOf("welcome") >= 0)
+            Navigator.open("welcome")
+        else if (UiRegistry.sidebarPages.length > 0)
+            Navigator.open(UiRegistry.sidebarPages[0].id)
+    }
+    // 面板開關（Ctrl+I、播放列的按鈕）：面板只在音樂分頁，其他分頁按下時切回音樂並展開
+    function togglePanel() {
+        if (shell.musicTab) {
+            ShellState.panelOpen = !ShellState.panelOpen
+        } else {
+            shell.showMusic()
+            ShellState.panelOpen = true
+        }
+    }
+    // 收起側欄或面板時，焦點在裡面的話交回殼：看不見的元件還留著焦點會吃掉空白鍵與 Enter
+    function releaseFocus(area) {
+        if (shell.fullscreen || !shell.Window.window)
+            return
+        for (let at = shell.Window.activeFocusItem; at; at = at.parent) {
+            if (at === area) {
+                shell.forceActiveFocus()
+                return
+            }
+        }
+    }
+
+    Component.onCompleted: shell.rememberMusicPage()
 
     // 空白鍵＝播放／暫停（介面規範 §7）：不用 Shortcut，焦點所在的按鈕、文字框、清單列沒有用掉空白鍵時
     // 才傳到這裡，所以按鈕的空白鍵觸發與文字輸入照常
@@ -19,6 +65,33 @@ Item {
         if (event.isAutoRepeat)
             return
         Player.togglePause()
+    }
+    // 直接打字＝打開指令面板並帶入那個字（S-23）。和空白鍵一樣，焦點所在的元件沒有用掉的鍵才會傳到這裡：
+    // 封面牆的字母跳轉、輸入框的文字、清單的 Enter 都先拿走；對話框、選單與浮層開著時按鍵不經過殼
+    Keys.onPressed: event => {
+        event.accepted = false
+        if (shell.fullscreen || event.isAutoRepeat || !shell.isTyping(event))
+            return
+        PaletteModel.open(event.text)
+        event.accepted = true
+    }
+    // 打得出來的字：不含空白、控制字元（Enter、Esc、Delete）與帶 Ctrl、Alt、Win 的組合
+    function isTyping(event) {
+        const at = shell.Window.activeFocusItem
+        return event.text.trim().length > 0 && event.text.charCodeAt(0) > 0x20 && event.text.charCodeAt(0) !== 0x7f
+            && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+            && !(at instanceof TextInput) && !(at instanceof TextEdit)
+    }
+    // 指令面板執行的指令換了頁時，開啟前的元件可能已經不在或看不見：焦點交回殼，空白鍵與打字才有人接
+    function keepFocus() {
+        const at = shell.Window.activeFocusItem
+        if (!shell.fullscreen && (at === null || !at.visible || at === shell.Window.contentItem))
+            shell.forceActiveFocus()
+    }
+    Shortcut {
+        sequences: ["Ctrl+K", StandardKey.Find]
+        enabled: !shell.fullscreen
+        onActivated: PaletteModel.open()
     }
     Shortcut {
         sequence: "Ctrl+Right"
@@ -28,7 +101,7 @@ Item {
         sequence: "Ctrl+Left"
         onActivated: Player.previous()
     }
-    // 輸出面板（畫面規格 S-14）在播放列的輸出按鈕上
+    // 輸出面板（畫面規格 S-14）在上排的輸出按鈕上
     Shortcut {
         sequence: "Ctrl+O"
         enabled: !shell.fullscreen
@@ -36,7 +109,7 @@ Item {
     }
     Shortcut {
         sequence: "Ctrl+I"
-        onActivated: ShellState.panelOpen = !ShellState.panelOpen
+        onActivated: shell.togglePanel()
     }
     Shortcut {
         sequence: "Ctrl+,"
@@ -92,84 +165,76 @@ Item {
         if (!shell.fullscreen)
             shell.forceActiveFocus()
     }
-    // Navigator.showPanel：展開面板並切到那個頁籤
     Connections {
         target: Navigator
+        function onCurrentChanged() {
+            shell.rememberMusicPage()
+        }
+        // Navigator.showPanel：展開面板並切到那個頁籤；面板只在音樂分頁，不在時先切回去
         function onPanelRequested(panelId) {
+            if (!shell.musicTab)
+                shell.showMusic()
             ShellState.panelOpen = true
             panel.select(panelId)
+        }
+    }
+    // 播放列的「正在播放面板」按鈕
+    Connections {
+        target: ShellState
+        function onPanelToggleRequested() {
+            shell.togglePanel()
+        }
+    }
+
+    TopBar {
+        id: topBar
+        objectName: "topBar"
+        visible: !shell.fullscreen
+        anchors { left: parent.left; right: parent.right; top: parent.top }
+        onTabActivated: id => {
+            if (id.length === 0)
+                shell.showMusic()
+            else if (id !== Navigator.currentTopTab)
+                Navigator.open(id)
         }
     }
 
     Sidebar {
         id: sidebar
-        visible: !shell.fullscreen
-        anchors { left: parent.left; top: parent.top; bottom: notice.top }
+        objectName: "sidebar"
+        visible: !shell.fullscreen && shell.musicTab
+        anchors { left: parent.left; top: topBar.bottom; bottom: notice.top }
+        onVisibleChanged: {
+            if (!visible)
+                shell.releaseFocus(sidebar)
+        }
     }
 
     Item {
         id: content
         visible: !shell.fullscreen
         anchors {
-            left: sidebar.right
+            left: shell.musicTab ? sidebar.right : parent.left
             right: panel.left
-            top: parent.top
+            top: topBar.bottom
             bottom: notice.top
         }
 
-        Rectangle {
-            id: toolbar
+        // 頁面自己的工具列（頁面的 toolbar）；沒有的頁面不留空列
+        Item {
+            id: pageToolbarRow
+            objectName: "pageToolbarRow"
+            visible: toolbarLoader.sourceComponent !== null
             anchors { left: parent.left; right: parent.right; top: parent.top }
-            height: Theme.headerHeight
-            color: Theme.bg
+            height: visible ? Theme.controlHeight + 2 * Theme.space2 : 0
 
-            // 模組登記的常駐項目（addToolbarItem，例：LIB 的搜尋框），在頁面工具列左邊、每一頁都有。
-            // 寬度照項目的 implicitWidth，但整排最多佔工具列可用寬度的一半，窄視窗時頁面工具列仍有空間。
-            // 每一塊各自載入：載入失敗只讓那一塊不出現並寫日誌，頁面工具列照常
-            Row {
-                id: toolbarItems
-                objectName: "toolbarItems"
-                readonly property real maxWidth: (panelToggle.x - Theme.space6 - Theme.space4) / 2
-                anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-                anchors.leftMargin: Theme.space6
-                spacing: Theme.space4
-
-                Repeater {
-                    model: UiRegistry.toolbarItems
-                    delegate: Loader {
-                        required property var modelData
-                        readonly property Item box: item as Item
-                        anchors.verticalCenter: parent ? parent.verticalCenter : undefined
-                        visible: status === Loader.Ready
-                        // 每一塊最多佔一半（目前只有搜尋框一塊）
-                        width: box ? Math.min(box.implicitWidth, toolbarItems.maxWidth) : 0
-                        height: box ? box.implicitHeight : 0
-                        source: modelData.source
-                        onStatusChanged: {
-                            if (status === Loader.Error)
-                                console.warn(shell.log, "工具列項目載入失敗", modelData.id, modelData.source)
-                        }
-                    }
-                }
-            }
             Loader {
                 id: toolbarLoader
                 objectName: "pageToolbar"
-                anchors { left: toolbarItems.right; right: panelToggle.left; top: parent.top; bottom: parent.bottom }
-                anchors.leftMargin: toolbarItems.width > 0 ? Theme.space4 : 0
-                sourceComponent: pageLoader.page ? pageLoader.page.toolbar ?? null : null
-            }
-            IconButton {
-                id: panelToggle
-                anchors.right: parent.right
+                anchors.fill: parent
+                anchors.leftMargin: Theme.space6
                 anchors.rightMargin: Theme.space6
-                anchors.verticalCenter: parent.verticalCenter
-                size: 40
-                iconName: "panel"
-                text: qsTr("正在播放面板")
-                checkable: true
-                checked: ShellState.panelOpen
-                onToggled: ShellState.panelOpen = checked
+                sourceComponent: pageLoader.page ? pageLoader.page.toolbar ?? null : null
             }
             Rectangle {
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
@@ -180,136 +245,16 @@ Item {
 
         PageArea {
             id: pageLoader
-            anchors { left: parent.left; right: parent.right; top: toolbar.bottom; bottom: statusBar.top }
+            objectName: "pageArea"
+            anchors { left: parent.left; right: parent.right; top: pageToolbarRow.bottom; bottom: statusBar.top }
             source: shell.fullscreen ? "" : Navigator.currentSource
         }
 
-        Rectangle {
+        ShellStatusBar {
             id: statusBar
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-            height: Theme.statusBarHeight
-            color: Theme.bg
-            Rectangle {
-                anchors { left: parent.left; right: parent.right; top: parent.top }
-                height: Theme.hairline
-                color: Theme.line
-            }
-            // 左邊：頁面的說明文字（statusTextLeft，例：S-07「已選取 <n> 首…」），是一般文字
-            Text {
-                id: pageStatusLeft
-                objectName: "pageStatusLeft"
-                visible: text.length > 0
-                anchors.left: parent.left
-                anchors.leftMargin: Theme.space6
-                anchors.verticalCenter: parent.verticalCenter
-                width: Math.min(implicitWidth, Math.max(0, statusRight.x - Theme.space6 - x))
-                text: pageLoader.page ? pageLoader.page.statusTextLeft ?? "" : ""
-                font: Theme.small
-                color: Theme.inkMuted
-                elide: Text.ElideRight
-            }
-            // 輸出的說明（啟動時記住的輸出裝置不在、改用預設裝置）；是一般文字，不用等寬字
-            Text {
-                objectName: "outputNotice"
-                visible: text.length > 0
-                anchors.left: pageStatusLeft.visible ? pageStatusLeft.right : parent.left
-                anchors.leftMargin: Theme.space6
-                anchors.verticalCenter: parent.verticalCenter
-                text: Output.notice
-                font: Theme.small
-                color: Theme.inkMuted
-            }
-            // 右邊：頁面的狀態文字（statusText，等寬，例：S-07「<n> 首符合」），再右邊是掃描進度；
-            // 兩個都有時並排，掃描進度不被頁面文字蓋掉
-            Row {
-                id: statusRight
-                objectName: "statusRight"
-                anchors.right: parent.right
-                anchors.rightMargin: Theme.space6
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: Theme.space6
-
-                Text {
-                    id: pageStatus
-                    objectName: "pageStatus"
-                    visible: text.length > 0
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: pageLoader.page ? pageLoader.page.statusText ?? "" : ""
-                    font: Theme.monoSmall
-                    color: Theme.inkMuted
-                }
-                // 掃描中（介面規範 §6、AC-08-1）：不擋畫面，狀態列右邊顯示進度與已掃描數／總數
-                Row {
-                    id: scanStatus
-                    objectName: "scanStatus"
-                    visible: Library.scanning
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: Theme.space3
-                    ProgressLine {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: Theme.space24
-                        value: Library.progress
-                        indeterminate: Library.totalCount === 0
-                        label: qsTr("掃描進度")
-                    }
-                    Text {
-                        text: Library.progressText.length > 0 ? qsTr("已掃描 %1").arg(Library.progressText)
-                                                              : qsTr("正在列出檔案")
-                        font: Theme.monoSmall
-                        color: Theme.inkMuted
-                    }
-                }
-                // 其他背景工作（介面規範 §6：R128、歌詞查詢）：執行超過約 300 ms 的才出現，顯示最早的一個
-                // 加「＋n 個」。名稱在寬度不夠時省略，整排不超出狀態列
-                Row {
-                    id: jobStatus
-                    objectName: "jobStatus"
-                    visible: Jobs.active
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: Theme.space3
-                    // 狀態列右邊扣掉頁面狀態、掃描進度與這一塊的其他部分後，名稱還能用的寬度
-                    readonly property real nameRoom: statusBar.width - Theme.space6 * 2
-                        - (pageStatus.visible ? pageStatus.width + statusRight.spacing : 0)
-                        - (scanStatus.visible ? scanStatus.width + statusRight.spacing : 0)
-                        - jobLine.width - jobCancel.width - spacing * 2
-                        - (jobMore.visible ? jobMore.width + spacing : 0)
-                    ProgressLine {
-                        id: jobLine
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: Theme.space24
-                        value: Jobs.progress
-                        indeterminate: Jobs.indeterminate
-                        label: Jobs.name
-                    }
-                    Text {
-                        objectName: "jobName"
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: Math.max(0, Math.min(implicitWidth, jobStatus.nameRoom))
-                        text: Jobs.name
-                        font: Theme.small
-                        color: Theme.inkMuted
-                        elide: Text.ElideRight
-                    }
-                    Text {
-                        id: jobMore
-                        objectName: "jobMore"
-                        visible: Jobs.moreCount > 0
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("＋%1 個").arg(Jobs.moreCount)
-                        font: Theme.small
-                        color: Theme.inkMuted
-                    }
-                    Button {
-                        id: jobCancel
-                        objectName: "jobCancel"
-                        anchors.verticalCenter: parent.verticalCenter
-                        height: Theme.chipHeight
-                        text: qsTr("取消")
-                        Accessible.name: qsTr("取消%1").arg(Jobs.name)
-                        onClicked: Jobs.cancel()
-                    }
-                }
-            }
+            page: pageLoader.page
+            scanHere: !shell.musicTab
         }
     }
 
@@ -317,9 +262,13 @@ Item {
         id: panel
         // 截圖時主程式用這個名稱找到它切頁籤
         objectName: "sidePanel"
-        visible: !shell.fullscreen && ShellState.panelOpen
+        visible: !shell.fullscreen && shell.musicTab && ShellState.panelOpen
         width: visible ? Theme.panelWidth : 0
-        anchors { right: parent.right; top: parent.top; bottom: notice.top }
+        anchors { right: parent.right; top: topBar.bottom; bottom: notice.top }
+        onVisibleChanged: {
+            if (!visible)
+                shell.releaseFocus(panel)
+        }
     }
 
     NoticeBar {
@@ -329,6 +278,7 @@ Item {
 
     Rectangle {
         id: playbar
+        objectName: "playbar"
         visible: !shell.fullscreen
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
         height: visible ? Theme.barHeight : 0
@@ -347,7 +297,7 @@ Item {
             visible: playbarLoader.status !== Loader.Ready
             anchors.centerIn: parent
             text: qsTr("尚未播放")
-            font: Theme.body
+            font: Theme.bodyMedium
             color: Theme.inkMuted
         }
     }
@@ -363,6 +313,11 @@ Item {
             if (item)
                 item.forceActiveFocus()
         }
+    }
+
+    CommandPalette {
+        objectName: "commandPalette"
+        onClosed: shell.keepFocus()
     }
 
     DialogHost {}

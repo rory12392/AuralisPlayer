@@ -42,7 +42,7 @@ FAIL_IN_COMPONENTS = [
 ]
 # 警告：不擋合併，同一條重複出現時改成失敗
 WARN_RULES = [
-    ("寫死的圓角（用 Theme.radius0 或 Theme.radiusFull）", re.compile(r"\bradius\s*:\s*\d")),
+    ("寫死的圓角（用 Theme.radius0）", re.compile(r"\bradius\s*:\s*\d")),
     ("寫死的間距（用 Theme.space*）", re.compile(r"\b(spacing|padding|leftPadding|rightPadding|topPadding|bottomPadding|margins|leftMargin|rightMargin|topMargin|bottomMargin|rowSpacing|columnSpacing)\s*:\s*[1-9]\d*\b")),
     ("寫死的動畫時間（用 Theme.motion*）", re.compile(r"\bduration\s*:\s*\d")),
     ("介面文字沒有包 qsTr()", re.compile(r"""\b(text|title|placeholderText|label)\s*:\s*["'][^"']*[一-鿿]""")),

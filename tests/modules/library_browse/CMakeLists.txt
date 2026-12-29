@@ -43,6 +43,13 @@ add_executable(auralis_lib_tests
     test_track_columns.cpp
     # 音樂庫分頁（T-200）
     test_library_tabs.cpp
+    # 切頁時在背景寫設定檔（T-244）
+    test_background_settings.cpp
+    # 側欄「音樂庫」區：數量與模組的登記（T-232）
+    test_library_counts.cpp
+    # 封面牆按鍵跳轉與注音首字、指令面板的搜尋提供者（T-236）
+    test_album_jump.cpp
+    test_library_search_provider.cpp
     lib_memory_library.h
     ${PROJECT_SOURCE_DIR}/tests/ui/fake_playback_service.h
     ${auralis_lib_test_support}
@@ -96,6 +103,8 @@ add_executable(auralis_lib_perf_tests
     ${auralis_lib_test_support}
 )
 auralis_lib_test_target(auralis_lib_perf_tests)
+# 指令面板的回應時間（T-240）量的是介面的模型
+target_link_libraries(auralis_lib_perf_tests PRIVATE auralis_ui)
 target_compile_definitions(auralis_lib_perf_tests PRIVATE
     AURALIS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 catch_discover_tests(auralis_lib_perf_tests

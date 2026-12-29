@@ -14,6 +14,8 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 
+#include <algorithm>
+
 namespace auralis::core {
 
 namespace {
@@ -29,14 +31,24 @@ Error trustError(const QString& message, const char* call) {
     return Error{message, 0, QString::fromLatin1(call)};
 }
 
-Result<bool> hashInto(const QString& root, const QString& dir, int depth, PluginFileHashes& out) {
+/// 確認範圍內的檔案：相對路徑 → 絕對路徑，與列出時的總大小。
+struct FolderFiles {
+    QMap<QString, QString> paths;
+    qint64 bytes = 0;
+};
+
+/// 列出確認範圍內的檔案並檢查數量、深度、連結與大小；不讀內容。
+Result<bool> collectFiles(const QString& root, const QString& dir, int depth, qint64 maxFileBytes,
+                          FolderFiles& out) {
     if (depth > kMaxDepth) {
         return trustError(QStringLiteral("外掛資料夾的子資料夾太深"), "hashPluginFolder");
     }
     const QFileInfoList entries = QDir(dir).entryInfoList(
         QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System, QDir::Name);
     for (const QFileInfo& entry : entries) {
-        if (entry.fileName().startsWith(QLatin1Char('.'))) {
+        // 只有 . 開頭的資料夾不算；檔案照算：根目錄在 DLL 搜尋目錄內，.xxx.dll 也載入得到（P-141）
+        if (entry.fileName().startsWith(QLatin1Char('.')) &&
+            (entry.isDir() || entry.isJunction())) {
             continue;
         }
         const QString relative = QDir(root).relativeFilePath(entry.absoluteFilePath());
@@ -47,21 +59,25 @@ Result<bool> hashInto(const QString& root, const QString& dir, int depth, Plugin
                 "hashPluginFolder");
         }
         if (entry.isDir()) {
-            const auto nested = hashInto(root, entry.absoluteFilePath(), depth + 1, out);
+            const auto nested =
+                collectFiles(root, entry.absoluteFilePath(), depth + 1, maxFileBytes, out);
             if (!nested) {
                 return nested.error();
             }
             continue;
         }
-        if (out.size() >= kMaxFiles) {
+        if (out.paths.size() >= kMaxFiles) {
             return trustError(QStringLiteral("外掛資料夾的檔案太多（超過 %1 個）").arg(kMaxFiles),
                               "hashPluginFolder");
         }
-        const auto hash = sha256OfFile(entry.absoluteFilePath());
-        if (!hash) {
-            return hash.error();
+        if (entry.size() > maxFileBytes) {
+            return trustError(QStringLiteral("外掛的檔案 %1 超過 %2 MiB，不能確認")
+                                  .arg(relative)
+                                  .arg(maxFileBytes / (1024 * 1024)),
+                              "hashPluginFolder");
         }
-        out.insert(relative, hash.value());
+        out.bytes += entry.size();
+        out.paths.insert(relative, entry.absoluteFilePath());
     }
     return true;
 }
@@ -131,17 +147,46 @@ QByteArray serializeTrust(const QMap<QString, PluginFileHashes>& plugins) {
 
 } // namespace
 
-Result<PluginFileHashes> hashPluginFolder(const QString& folder) {
+Result<PluginFileHashes> hashPluginFolder(const QString& folder, const PluginSizeLimits& limits) {
     const QString root = QDir::cleanPath(QFileInfo(folder).absoluteFilePath());
     if (!QFileInfo(root).isDir()) {
         return trustError(QStringLiteral("找不到外掛資料夾"), "hashPluginFolder");
     }
+    FolderFiles files;
+    const auto listed = collectFiles(root, root, 0, limits.fileBytes, files);
+    if (!listed) {
+        return listed.error();
+    }
+    // 先看完全部的大小才開始讀：超過上限的外掛不必等它算完（在 UI 執行緒，P-144）
+    if (files.bytes > limits.folderBytes) {
+        return trustError(QStringLiteral("外掛資料夾的檔案加起來超過 %1 GiB，不能確認")
+                              .arg(limits.folderBytes / (1024 * 1024 * 1024)),
+                          "hashPluginFolder");
+    }
     PluginFileHashes hashes;
-    const auto result = hashInto(root, root, 0, hashes);
-    if (!result) {
-        return result.error();
+    qint64 remaining = limits.folderBytes; // 列出之後才變大的，讀的時候也不超過上限
+    for (auto it = files.paths.cbegin(); it != files.paths.cend(); ++it) {
+        qint64 bytes = 0;
+        const auto hash = sha256OfFile(it.value(), std::min(remaining, limits.fileBytes), &bytes);
+        if (!hash) {
+            return hash.error();
+        }
+        remaining -= bytes;
+        hashes.insert(it.key(), hash.value());
     }
     return hashes;
+}
+
+QByteArray hashOfFileName(const PluginFileHashes& files, const QString& name) {
+    if (const auto exact = files.constFind(name); exact != files.cend()) {
+        return exact.value();
+    }
+    for (auto it = files.cbegin(); it != files.cend(); ++it) {
+        if (it.key().compare(name, Qt::CaseInsensitive) == 0) {
+            return it.value();
+        }
+    }
+    return {};
 }
 
 PluginTrust readPluginTrust(const QString& path) {

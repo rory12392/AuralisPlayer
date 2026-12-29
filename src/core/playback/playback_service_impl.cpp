@@ -1,6 +1,6 @@
-// PlaybackService：建立、輸出後端、開始播放、輪詢引擎與狀態。其他部分各自一個檔：
+// PlaybackService：建立、輸出後端、開始播放的結果、輪詢引擎與狀態。其他部分各自一個檔：
 // 佇列操作 playback_service_queue.cpp、傳輸控制 playback_service_transport.cpp、
-// 開檔與下一首提供者 playback_service_tracks.cpp、輸出切換 playback_service_output.cpp。
+// 開始播放的要求與開檔 playback_service_tracks.cpp、輸出切換 playback_service_output.cpp。
 #include "playback/playback_service_impl.h"
 
 #include <QLoggingCategory>
@@ -27,13 +27,33 @@ PlaybackServiceImpl::PlaybackServiceImpl(SourceRegistryImpl& sources, OutputRegi
                                          ProcessorChainImpl& processors, quint32 seed,
                                          QObject* parent)
     : PlaybackService(parent), m_sources(sources), m_outputs(outputs), m_processors(processors),
-      m_queue(seed), m_engine(processors) {
+      m_queue(seed), m_memory(sources), m_engine(processors) {
     m_timer.setInterval(kPollMs);
     connect(&m_timer, &QTimer::timeout, this, &PlaybackServiceImpl::poll);
     m_starter = std::thread([this] { starterLoop(); });
 }
 
 PlaybackServiceImpl::~PlaybackServiceImpl() {
+    quitStarter();
+    m_engine.stop();
+}
+
+void PlaybackServiceImpl::shutdown() {
+    if (!m_starter.joinable()) {
+        return;
+    }
+    quitStarter();
+    m_starting = false; // 引擎回到這裡手上；還沒處理的結果序號已經不同，晚到會丟掉
+    stop();
+    // 引擎停止時不等準備執行緒：換掉提供者才會等它手上那次開檔回來
+    m_engine.setNextTrackProvider(nullptr);
+    m_memory.join();
+}
+
+void PlaybackServiceImpl::quitStarter() {
+    if (!m_starter.joinable()) {
+        return; // shutdown() 收過了
+    }
     {
         // 關程式：還沒開始的要求丟掉，做到一半的在下一個檢查點放棄；
         // 開檔本身不能中斷，所以最多等一次開檔
@@ -42,9 +62,9 @@ PlaybackServiceImpl::~PlaybackServiceImpl() {
         m_job.reset();
         ++m_startSeq;
     }
+    m_memory.close(); // 兩條執行緒讀進記憶體的都在下一塊（4 MiB）之前放棄
     m_startWake.notify_all();
     m_starter.join();
-    m_engine.stop();
 }
 
 void PlaybackServiceImpl::setOutputBackend(std::unique_ptr<IOutputBackend> backend) {
@@ -82,41 +102,8 @@ IOutputBackend* PlaybackServiceImpl::ensureBackend() {
 void PlaybackServiceImpl::markUnplayable(const QueueEntry& entry, const QString& reason) {
     qCWarning(lcPlayback).noquote() << "無法播放：" << entry.track.path << reason;
     m_queue.setUnplayable(entry.id, true);
+    takeSkipped(entry.id); // 現在就通知：之前記下的不再補發
     emit trackSkipped(entry.track, reason);
-}
-
-void PlaybackServiceImpl::startEntry(std::optional<QueueEntry> entry, qint64 offsetMs) {
-    m_startTries = m_queue.entries().size();
-    requestStart(std::move(entry), offsetMs);
-}
-
-void PlaybackServiceImpl::requestStart(std::optional<QueueEntry> entry, qint64 offsetMs) {
-    m_timer.stop();
-    if (!entry || m_startTries < 0) {
-        stop();
-        emit queueChanged();
-        return;
-    }
-    // 選預設輸出（會發 outputPathChanging，模組在這裡換 DSD 包裝器）留在 UI 執行緒，之後才讀包裝器
-    IOutputBackend* backend = ensureBackend();
-    if (!backend) {
-        stopWithError(tr("沒有可用的輸出裝置"));
-        return;
-    }
-    m_pendingEntry = entry;
-    m_pendingOffset = offsetMs;
-    StartJob job;
-    job.entry = std::move(entry);
-    job.offsetMs = offsetMs;
-    job.backend = backend;
-    job.dsdSink = m_outputs.dsdSink();
-    postJob(std::move(job));
-}
-
-void PlaybackServiceImpl::skipAndContinue(const QueueEntry& entry, const QString& reason) {
-    markUnplayable(entry, reason);
-    --m_startTries;
-    requestStart(m_queue.nextAfter(entry.id, true), 0);
 }
 
 void PlaybackServiceImpl::finishStart(const StartResult& result) {
@@ -126,7 +113,9 @@ void PlaybackServiceImpl::finishStart(const StartResult& result) {
     m_starting = false;
     m_pendingEntry.reset();
     if (!result.entry) {
-        return; // 只停止
+        setEngineInUse(false); // 只停止
+        releaseMemory();       // 送出停止之後才讀完的
+        return;
     }
     const QueueEntry& entry = *result.entry;
     if (!m_queue.entry(entry.id)) {
@@ -155,8 +144,14 @@ void PlaybackServiceImpl::finishStart(const StartResult& result) {
     m_outputRate = framesPerSecond(result.outputFormat);
     m_converterGeneration = m_engine.rateConverterGeneration();
     m_redoGeneration = m_engine.processorRedoGeneration();
+    if (result.seq == m_redoSeq) {
+        m_lastRedoRestart = std::chrono::steady_clock::now();
+    }
+    m_activeBuffering = result.buffering;
+    m_deviceBufferUsed = result.deviceBufferUsed;
     m_outputError.clear();
     m_queue.setCurrent(entry.id);
+    beginSnapshot();
     setState(State::Playing);
     emit playStarted(result.offsetMs > 0);
     emit trackChanged();
@@ -170,6 +165,7 @@ void PlaybackServiceImpl::poll() {
     if (m_state != State::Playing || m_starting) {
         return;
     }
+    collectSnapshot();
     if (const auto failure = m_engine.outputError()) {
         // 裝置被拔除或被佔用（AC-02-4）：停止並留下原因，裝置恢復後可以再按播放
         stopWithError(deviceErrorText(failure->kind, failure->error));
@@ -191,17 +187,21 @@ void PlaybackServiceImpl::poll() {
     updateOutputStatus();
     if (m_engine.isFinished()) {
         onFinished();
+        return; // 播完了：緩衝大小改了也不用重開，下一次播放就用新值
     }
+    updatePreload();
+    checkBuffering(position.ended);
 }
 
 void PlaybackServiceImpl::onTokenChanged(quint64 token) {
     const auto info = tokenInfo(token);
     const auto current = m_queue.current();
-    const auto expected = current ? m_queue.nextAfter(current->id, true) : std::nullopt;
-    if (!info || !expected || expected->id != info->entryId) {
-        // 已經寫進緩衝、來不及撤回的下一首和現在的佇列不符（使用者在最後約 0.5 秒改了佇列）：
-        // 照佇列重來
-        startEntry(expected);
+    const NextStep step = current ? stepFrom(current->id, true) : NextStep{};
+    if (!info || !step.next || step.next->id != info->entryId) {
+        // 已經寫進緩衝、來不及撤回的下一首和現在的佇列不符（使用者在曲目最後、一個解碼超前的
+        // 長度之內改了佇列）：照佇列重來
+        notifySkipped(step.skipped);
+        startEntry(step.next, 0, true);
         return;
     }
     m_token = token;
@@ -214,16 +214,18 @@ void PlaybackServiceImpl::onTokenChanged(quint64 token) {
         const std::lock_guard lock(m_tokenMutex);
         std::erase_if(m_tokens, [token](const auto& item) { return item.first < token; });
     }
+    releaseMemory();
     emit playStarted(false);
     emit trackChanged();
     emit queueChanged();
+    notifySkipped(step.skipped); // 真的越過了開不了的
 }
 
 void PlaybackServiceImpl::onFinished() {
     const auto error = m_engine.decodeError();
     if (!error) {
         const auto current = m_queue.current();
-        startEntry(current ? m_queue.nextAfter(current->id, true) : std::nullopt);
+        startNextAfter(current ? current->id : 0);
         return;
     }
     // 解碼中途失敗，或換格式時重開裝置失敗（position().token 是開不了的那首）
@@ -239,25 +241,41 @@ void PlaybackServiceImpl::onFinished() {
         return;
     }
     markUnplayable(*failed, error->message);
-    startEntry(m_queue.nextAfter(failed->id, true));
+    startNextAfter(failed->id);
 }
 
 void PlaybackServiceImpl::stopEngine() {
+    haltEngine();
+    if (!m_starting) {
+        setEngineInUse(false); // 還在背景執行緒手上時，等只停止的要求做完（finishStart）
+    }
+}
+
+void PlaybackServiceImpl::setEngineInUse(bool inUse) {
+    if (inUse != m_engineInUse) {
+        m_engineInUse = inUse;
+        emit engineInUseChanged(inUse);
+    }
+}
+
+void PlaybackServiceImpl::haltEngine() {
     m_timer.stop();
+    yieldPreload({});
     m_pendingEntry.reset();
     if (m_starting) {
         // 引擎在背景執行緒手上：送一個只停止的要求，手上的開始也在下一個檢查點放棄，UI 不等
         postJob(StartJob{});
         return;
     }
+    freezeSnapshot();
     m_engine.stop();
 }
 
 void PlaybackServiceImpl::fadeOutEngine() {
-    // 開始中的要求還在背景執行緒時引擎不歸這裡，照舊直接停（那時還沒在送聲音）
-    if (!m_starting) {
-        m_engine.fadeOut();
-    }
+    // 只淡出、停止的要求；接著 startEntry() 送的要求取代它時，還沒開始的淡出由那個要求做
+    StartJob job;
+    job.fadeOut = true;
+    postJob(std::move(job));
 }
 
 void PlaybackServiceImpl::stopWithError(const QString& error) {
@@ -269,8 +287,13 @@ void PlaybackServiceImpl::stopWithError(const QString& error) {
 }
 
 void PlaybackServiceImpl::setState(State state) {
-    if (state != m_state) {
-        m_state = state;
+    if (state == State::Stopped) {
+        m_session.end(); // 這次播放到這裡為止
+    }
+    const bool changed = state != m_state;
+    m_state = state;
+    releaseMemory(); // 停止時引擎已經停了，或交給背景執行緒停；開始時放掉開檔途中關閉設定的
+    if (changed) {
         emit stateChanged(state);
     }
 }
@@ -297,8 +320,10 @@ void PlaybackServiceImpl::updateOutputStatus() {
         hasVolume = !engine.volumeReason.isEmpty();
         volumeAt = engine.volumeAt;
         volumeAvailable = engine.volumeAvailable;
-    } else if (m_state == State::Paused) {
-        status = m_output; // 暫停時裝置關著，顯示暫停前的狀態；只有音量那一項跟著現在的設定
+    } else if (m_state != State::Stopped) {
+        // 暫停時裝置關著、換首開檔途中引擎在背景執行緒手上：顯示之前的狀態，
+        // 只有音量那一項跟著現在的設定
+        status = m_output;
         volumeAvailable = m_volumeAvailable;
         rate = m_rateStatus;
         // 音量那一項不一定在最後（輸出端的原因排在它後面，T-194）：照記下的位置換掉或插入

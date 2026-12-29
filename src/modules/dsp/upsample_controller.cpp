@@ -87,8 +87,8 @@ UpsampleController::UpsampleController(ModuleSettings& settings, PlaybackService
                                        ProcessorChain& processors, QList<UpsamplePlugin> plugins,
                                        const PluginRegistry* registry, Notifier* notifier,
                                        Navigator* navigator, QObject* parent)
-    : QObject(parent), m_settings(settings), m_processors(processors), m_registry(registry),
-      m_notifier(notifier), m_navigator(navigator) {
+    : QObject(parent), m_settings(settings), m_playback(playback), m_processors(processors),
+      m_registry(registry), m_notifier(notifier), m_navigator(navigator) {
     m_status = playback.rateConversion();
     connect(&playback, &PlaybackService::rateConversionChanged, this,
             &UpsampleController::onRateConversion);
@@ -103,6 +103,8 @@ void UpsampleController::restart(QList<UpsamplePlugin> plugins) {
     const quint32 maxRate = m_settings.value(kMaxRateKey, kDefaultMaxRate).toUInt();
     m_maxRate = validMaxRate(maxRate) ? maxRate : kDefaultMaxRate;
     m_pluginId = m_settings.value(kPluginKey, QString::fromLatin1(kOfficialId)).toString();
+    readRemodulateSetting();
+    probeRemodulation();
     if (m_enabled && active() == nullptr) {
         qCInfo(lcDspUpsample).noquote()
             << (available() ? "升頻外掛「" + m_pluginId + "」這次沒有載入，升頻關閉（不自動換）"
@@ -130,19 +132,21 @@ const UpsamplePlugin* UpsampleController::active() const {
 void UpsampleController::apply() {
     const UpsamplePlugin* plugin = enabled() ? active() : nullptr;
     const QString id = plugin != nullptr ? plugin->id : QString();
-    if (id == m_appliedId && (id.isEmpty() || m_maxRate == m_appliedMaxRate)) {
+    if (id == m_appliedId && (id.isEmpty() || (m_maxRate == m_appliedMaxRate &&
+                                               remodulateDsd() == m_appliedRemodulate))) {
         return;
     }
     m_appliedId = id;
     m_appliedMaxRate = m_maxRate;
+    m_appliedRemodulate = remodulateDsd();
     // 換了外掛或重新開啟：外掛還是同一句時再說一次
     m_pluginStatus.clear();
     if (plugin == nullptr) {
         m_processors.setRateConverter(nullptr);
         return;
     }
-    m_processors.setRateConverter(
-        std::make_shared<PluginRateConverter>(plugin->api, plugin->name, m_maxRate));
+    m_processors.setRateConverter(std::make_shared<PluginRateConverter>(
+        plugin->api, plugin->name, m_maxRate, m_appliedRemodulate));
 }
 
 void UpsampleController::setEnabled(bool on) {
@@ -161,6 +165,7 @@ void UpsampleController::setEnabled(bool on) {
     }
     m_enabled = on;
     m_settings.setValue(kEnabledKey, on);
+    probeRemodulation();
     apply();
     emit changed();
 }
@@ -219,6 +224,7 @@ void UpsampleController::selectPlugin(int index) {
     }
     m_pluginId = m_plugins[index].id;
     m_settings.setValue(kPluginKey, m_pluginId);
+    probeRemodulation();
     apply();
     emit changed();
 }
@@ -267,9 +273,11 @@ QString UpsampleController::status(bool prefix) const {
     }
     case RateConversionStatus::State::Unsupported:
         // 核心不知道使用者的上限：裝置與上限允許的最高同族取樣率不高於來源時，外掛不轉換是因為
-        // 沒有更高的，照 NotHigher 寫（T-197）
-        if (notHigherTarget(m_status.sourceRate, m_status.deviceRates, m_maxRate) >
-            m_status.sourceRate) {
+        // 沒有更高的，照 NotHigher 寫（T-197）。裝置能力不明時核心只在外掛給了不採用的格式才回
+        // Unsupported，一定是外掛的原因（T-205）
+        if (m_status.deviceRates.isEmpty() ||
+            notHigherTarget(m_status.sourceRate, m_status.deviceRates, m_maxRate) >
+                m_status.sourceRate) {
             return prefix ? tr("目前這首不升頻：升頻外掛不處理這個格式")
                           : tr("不升頻：外掛不處理這個格式");
         }
@@ -278,7 +286,9 @@ QString UpsampleController::status(bool prefix) const {
         return tr("目前這首不升頻：裝置與上限允許的最高取樣率（%1 kHz）不高於來源")
             .arg(formatKHz(notHigherTarget(m_status.sourceRate, m_status.deviceRates, m_maxRate)));
     case RateConversionStatus::State::Dsd:
-        return tr("目前這首不升頻：DSD 曲目不升頻");
+        return dsdStatus(prefix);
+    case RateConversionStatus::State::DsdRemodulated:
+        return remodulatedStatus(prefix);
     case RateConversionStatus::State::ToDsd: {
         // outputRate 是 DSD 位元率（經 DoP 也一樣），寫成 DSD64／128／256／512（AC-28-5）
         const QString change = tr("%1 kHz → DSD%2")

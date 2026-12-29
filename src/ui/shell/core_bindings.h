@@ -18,10 +18,18 @@ struct CoreServices;
 namespace auralis::ui {
 
 class JobsController;
+class LowInterferenceController;
+class PaletteController;
+class SignalStatusController;
 
 /// 把核心的介面服務交給 QML：主程式在建立 QML 引擎前呼叫一次，之後 QML 以單例
 /// UiRegistry、Navigator、Dialogs、Notifier 取用同一份實例（核心擁有，QML 不擁有）。
-/// 同時建立狀態列的背景工作單例 Jobs（JobsController，掛在核心的 JobRunner 底下、跟它一起解構）。
+/// 同時建立狀態列的背景工作單例 Jobs（JobsController，掛在核心的 JobRunner 底下、跟它一起解構）、
+/// 播放中暫緩背景工作的單例 LowInterference（LowInterferenceController，同樣掛在 JobRunner 底下；
+/// 主程式用 detail::lowInterference() 取得它來呼叫 setDeferring）、
+/// 播放引擎狀態的單例 SignalStatus（SignalStatusController，掛在 PlaybackService 底下）、
+/// 指令面板的單例 PaletteModel（PaletteController，掛在 SearchHub 底下）
+/// 與目前曲目波形輪廓的單例 Waveform（WaveformController，掛在核心的 WaveformService 底下）。
 void bindCoreServices(core::CoreServices& services);
 
 namespace detail {
@@ -31,6 +39,9 @@ core::DialogsImpl* dialogs();
 core::NotifierImpl* notifier();
 core::WindowModeImpl* windowMode();
 JobsController* jobs();
+LowInterferenceController* lowInterference();
+SignalStatusController* signalStatus();
+PaletteController* palette();
 } // namespace detail
 
 // 核心的類別只依賴 Qt Core，以 QML_FOREIGN 在這個 QML 模組註冊成單例

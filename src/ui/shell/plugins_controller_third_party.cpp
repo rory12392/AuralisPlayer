@@ -47,6 +47,11 @@ void PluginsController::requestReconfirm(const QString& id) {
             finish(inspected.error());
             return;
         }
+        if (!inspected.value().importable) {
+            // 現在的內容不能確認（例：檔案太大、有連結）：直接寫原因，不讓使用者白確認一次
+            finish(Error{inspected.value().reason});
+            return;
+        }
         emit thirdPartyConfirmRequested(
             confirmRequest(QStringLiteral("reconfirm"), inspected.value(), path));
         return;
@@ -54,10 +59,15 @@ void PluginsController::requestReconfirm(const QString& id) {
 }
 
 void PluginsController::confirmThirdParty(const QVariantMap& request) {
+    // 使用者看到的那一份：對話框開著的時候外掛被改了，外掛管理會拒絕
+    const core::PluginConfirmation confirmed{
+        request.value(QStringLiteral("id")).toString(),
+        request.value(QStringLiteral("digest")).toString().toLatin1()};
     if (request.value(QStringLiteral("mode")).toString() == QLatin1String("reconfirm")) {
-        finish(m_backend.reconfirm(request.value(QStringLiteral("id")).toString()));
+        finish(m_backend.reconfirm(confirmed));
     } else {
-        finish(m_backend.importThirdParty(request.value(QStringLiteral("manifest")).toString()));
+        finish(m_backend.importThirdParty(request.value(QStringLiteral("manifest")).toString(),
+                                          confirmed));
     }
 }
 

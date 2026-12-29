@@ -31,7 +31,7 @@ Item {
             visible: emptyState.description.length > 0
             width: parent.width
             text: emptyState.description
-            font: Theme.body
+            font: Theme.bodyMedium
             color: Theme.inkMuted
             wrapMode: Text.Wrap
             horizontalAlignment: Text.AlignHCenter

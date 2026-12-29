@@ -4,7 +4,7 @@ import Auralis.Pl
 
 // 播放清單頁頂部（畫面規格 S-08）：名稱（textHeading，F2 或點兩下原地改名，Enter 確定、Esc 取消）、
 // 等寬「<n> 首　<總長>」、「播放」（solid，從第一首播整個清單）、更多選單（「重新命名」「刪除播放清單」，
-// 刪除先確認）、「匯出」（outline，開 S-10 對話框，T-54）。
+// 刪除先確認）、「匯出」（outline，開 S-10 對話框，T-54）。最下面一條 1px ink 線，和清單分開。
 Item {
     id: header
 
@@ -14,7 +14,7 @@ Item {
     /// 改名結束後焦點要回去的地方（頁面給清單）
     property Item returnFocus: null
 
-    implicitHeight: content.implicitHeight
+    implicitHeight: content.implicitHeight + Theme.space3 + Theme.hairline
 
     function startRename() {
         nameField.text = header.name
@@ -112,6 +112,15 @@ Item {
                 onClicked: moreMenu.popup(moreButton, 0, moreButton.height)
             }
         }
+    }
+
+    Rectangle {
+        objectName: "playlistHeaderLine"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: Theme.hairline
+        color: Theme.ink
     }
 
     Menu {

@@ -10,7 +10,8 @@ Item {
     readonly property string reasonKind: Upsample.reasonKind
 
     objectName: "upsamplePanelRow"
-    height: Math.max(upsampleName.implicitHeight, upsampleEnabled.implicitHeight)
+    // 和上面等化器那一列（右側是 Select）同高
+    height: Math.max(Theme.controlHeight, upsampleName.implicitHeight, upsampleEnabled.implicitHeight)
 
     Text {
         id: upsampleName
@@ -28,6 +29,8 @@ Item {
         anchors.left: upsampleName.right
         anchors.leftMargin: Theme.space3
         anchors.verticalCenter: parent.verticalCenter
+        // Checkbox 的文字靠上，往下移到和名稱同一條線
+        anchors.verticalCenterOffset: (Theme.hitMin - Theme.lineBody) / 2
         text: qsTr("開啟")
         Accessible.name: qsTr("開啟升頻")
         enabled: Upsample.available
@@ -60,7 +63,7 @@ Item {
                         : Upsample.missingPluginId.length > 0
                           ? qsTr("上次選的升頻外掛這次沒有載入")
                           : Upsample.panelStatusText
-        font: Theme.small
+        font: Theme.monoSmall
         color: Theme.inkMuted
         elide: Text.ElideRight
     }

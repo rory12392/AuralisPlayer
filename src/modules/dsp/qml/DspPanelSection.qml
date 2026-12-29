@@ -42,6 +42,8 @@ Column {
             anchors.left: eqName.right
             anchors.leftMargin: Theme.space3
             anchors.verticalCenter: parent.verticalCenter
+            // Checkbox 的文字靠上，往下移到和名稱同一條線
+            anchors.verticalCenterOffset: (Theme.hitMin - Theme.lineBody) / 2
             text: qsTr("開啟")
             Accessible.name: qsTr("開啟等化器")
             checked: Equalizer.enabled
@@ -100,7 +102,7 @@ Column {
         text: qsTr("音訊處理設定")
         onClicked: {
             Output.panelOpen = false
-            Navigator.open("settings", { "section": "dsp" })
+            Navigator.open("settings", { "section": "dsp", "request": Date.now() })
         }
     }
 }

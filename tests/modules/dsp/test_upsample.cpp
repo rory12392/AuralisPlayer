@@ -328,10 +328,10 @@ TEST_CASE(
     CHECK(s.up->statusText() ==
           QStringLiteral("目前這首不升頻：裝置與上限允許的最高取樣率（384 kHz）不高於來源"));
     CHECK(s.up->panelStatusText() == s.up->statusText());
-    // 裝置能力不明（共享模式）：照舊
+    // 裝置能力不明（deviceRates 是空的）：核心回 Unsupported 就是外掛給了不採用的格式（T-205）
     emit s.playback.rateConversionChanged(conversion(State::Unsupported, 44100, 44100));
-    CHECK(s.up->statusText() ==
-          QStringLiteral("目前這首不升頻：裝置與上限允許的最高取樣率（44.1 kHz）不高於來源"));
+    CHECK(s.up->statusText() == QStringLiteral("目前這首不升頻：升頻外掛不處理這個格式"));
+    CHECK(s.up->panelStatusText() == QStringLiteral("不升頻：外掛不處理這個格式"));
 }
 
 TEST_CASE("AC-28-5：PCM 轉 DSD 時狀態行寫「→ DSD128（調變）」，面板不寫「目前這首」與「調變」") {

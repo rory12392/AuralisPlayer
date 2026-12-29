@@ -9,8 +9,10 @@
 #include <QDir>
 #include <QFile>
 
+#include <filesystem>
 #include <mutex>
 #include <string>
+#include <system_error>
 
 #include <windows.h>
 
@@ -21,11 +23,16 @@ using auralis::test::makeNoise;
 
 namespace {
 
+/// 每個案例自己的資料夾，開始前清掉上一輪殘留。不用 QDir::mkpath：上層還不存在、別的測試行程
+/// 剛好先建好它時，mkpath 會失敗（Windows 錯誤碼 183）；create_directories 把已存在當成成功。
 QString caseDir(const char* name) {
     const QString dir =
         QString::fromUtf8(AURALIS_TEST_TMP) + QStringLiteral("/ffmpeg-open-errors/") + name;
     QDir(dir).removeRecursively();
-    REQUIRE(QDir().mkpath(dir));
+    std::error_code error;
+    std::filesystem::create_directories(dir.toStdWString(), error);
+    INFO("建不了 " << dir.toStdString() << "，Windows 錯誤碼 " << error.value());
+    REQUIRE_FALSE(error);
     return dir;
 }
 

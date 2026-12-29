@@ -11,8 +11,10 @@
 #include "playback/playback_service_impl.h"
 #include "plugins/plugin_registry_impl.h"
 #include "ui/dialogs_impl.h"
+#include "ui/search_hub.h"
 #include "ui/ui_registry_impl.h"
 #include "ui/window_mode_impl.h"
+#include "waveform/waveform_service.h"
 
 #include <auralis/job_runner.h>
 #include <auralis/services.h>
@@ -39,10 +41,15 @@ struct CoreServices {
     /// 播放紀錄（AC-30-1）：跟著 playback 的訊號累計，到門檻時經 jobs 寫進資料庫；
     /// 宣告在 playback 之後（建構時它已在，解構時這個先拆）。
     PlayHistory playHistory{playback, jobs, PlayHistory::databaseWriter(databasePath)};
+    /// 目前曲目的波形輪廓（AC-37-5）：用到上面的 sources 與 playback，所以宣告在它們之後
+    /// （解構時這個先拆、等工作結束）。
+    WaveformService waveform{playback, sources, jobs, databasePath};
     /// 封面與縮圖快取（資料庫旁的 covers 資料夾）；主程式另外把 image://cover 註冊進 QML 引擎。
     CoverServiceImpl covers{databasePath};
     UiRegistryImpl ui;
     NavigatorImpl navigator{ui};
+    /// 搜尋的分派器（指令面板與打字即搜尋用）：把查詢送給 ui 裡登記的搜尋提供者。
+    SearchHub searchHub{ui};
     DialogsImpl dialogs;
     NotifierImpl notifier;
     PlatformWindowImpl platformWindow;

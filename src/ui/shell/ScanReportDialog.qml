@@ -62,7 +62,7 @@ Dialog {
         Text {
             visible: dialog.failures.length === 0
             text: qsTr("所有檔案都讀取成功。")
-            font: Theme.body
+            font: Theme.bodyMedium
             color: Theme.inkMuted
         }
 
@@ -107,7 +107,7 @@ Dialog {
                 Rectangle {
                     anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
                     height: Theme.hairline
-                    color: Theme.line
+                    color: Theme.lineFaint
                 }
             }
         }

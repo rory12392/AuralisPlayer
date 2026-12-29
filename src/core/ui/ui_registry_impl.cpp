@@ -13,21 +13,21 @@ namespace {
 
 bool isPageKind(UiRegistryImpl::Kind kind) {
     return kind == UiRegistryImpl::Kind::SidebarPage || kind == UiRegistryImpl::Kind::Page ||
-           kind == UiRegistryImpl::Kind::FullscreenPage;
+           kind == UiRegistryImpl::Kind::TopTab || kind == UiRegistryImpl::Kind::FullscreenPage;
 }
 
 } // namespace
 
 UiRegistryImpl::UiRegistryImpl(QObject* parent) : QObject(parent) {}
 
-void UiRegistryImpl::add(Kind kind, const UiContribution& contribution) {
+void UiRegistryImpl::add(Kind kind, const UiContribution& contribution, const QString& owner) {
     // 同一種類（頁面類算同一種，因為共用頁面 id）重複的 id：後登記的取代先登記的
     const auto sameId = [&](const Entry& entry) {
         const bool sameKind = entry.kind == kind || (isPageKind(entry.kind) && isPageKind(kind));
         return sameKind && entry.contribution.id == contribution.id;
     };
     std::erase_if(m_entries, sameId);
-    m_entries.push_back({kind, contribution});
+    m_entries.push_back({kind, contribution, owner});
     std::stable_sort(m_entries.begin(), m_entries.end(), [](const Entry& a, const Entry& b) {
         return a.contribution.order < b.contribution.order;
     });
@@ -40,6 +40,9 @@ void UiRegistryImpl::addSidebarPage(const UiContribution& page) {
 }
 void UiRegistryImpl::addPage(const UiContribution& page) {
     add(Kind::Page, page);
+}
+void UiRegistryImpl::addTopTab(const UiContribution& tab) {
+    addTopTabFor(QString(), tab);
 }
 void UiRegistryImpl::addSidebarSection(const UiContribution& section) {
     add(Kind::SidebarSection, section);
@@ -72,6 +75,62 @@ void UiRegistryImpl::addFileOpenHandler(const QStringList& extensions, FileOpenH
         m_fileOpenHandlers[extension.toLower()] = shared;
     }
     qCDebug(lcUi).noquote() << "登記開檔處理：" << extensions.join(QStringLiteral("、"));
+}
+
+void UiRegistryImpl::addCommand(UiCommand command) {
+    addCommandFor(QString(), std::move(command));
+}
+
+void UiRegistryImpl::addSearchProvider(SearchProvider provider) {
+    addSearchProviderFor(QString(), std::move(provider));
+}
+
+void UiRegistryImpl::addTopTabFor(const QString& owner, const UiContribution& tab) {
+    add(Kind::TopTab, tab, owner);
+}
+
+void UiRegistryImpl::addCommandFor(const QString& owner, UiCommand command) {
+    qCDebug(lcUi).noquote() << "登記指令：" << command.id;
+    m_commands.add(owner, std::move(command));
+}
+
+void UiRegistryImpl::addSearchProviderFor(const QString& owner, SearchProvider provider) {
+    qCDebug(lcUi).noquote() << "登記搜尋提供者：" << provider.id;
+    std::erase_if(m_searchProviders,
+                  [&](const ProviderEntry& entry) { return entry.provider->id == provider.id; });
+    m_searchProviders.push_back(
+        {owner, std::make_shared<const SearchProvider>(std::move(provider))});
+    emit searchProvidersChanged();
+}
+
+void UiRegistryImpl::releaseOwner(const QString& owner) {
+    m_commands.releaseOwner(owner);
+    if (std::erase_if(m_searchProviders,
+                      [&](const ProviderEntry& entry) { return entry.owner == owner; }) > 0) {
+        emit searchProvidersChanged();
+    }
+    // 只收回上排分頁：其他種類不記是誰登記的，照舊留著
+    const auto ownedTab = [&](const Entry& entry) {
+        return entry.kind == Kind::TopTab && entry.owner == owner;
+    };
+    if (std::erase_if(m_entries, ownedTab) > 0) {
+        emit changed();
+    }
+}
+
+std::vector<std::shared_ptr<const SearchProvider>> UiRegistryImpl::searchProviders() const {
+    std::vector<std::shared_ptr<const SearchProvider>> providers;
+    for (const auto& entry : m_searchProviders) {
+        providers.push_back(entry.provider);
+    }
+    return providers;
+}
+
+std::shared_ptr<const SearchProvider> UiRegistryImpl::searchProvider(const QString& id) const {
+    const auto it =
+        std::find_if(m_searchProviders.begin(), m_searchProviders.end(),
+                     [&](const ProviderEntry& entry) { return entry.provider->id == id; });
+    return it == m_searchProviders.end() ? nullptr : it->provider;
 }
 
 std::shared_ptr<const FileOpenHandler> UiRegistryImpl::fileOpenHandler(const QString& path) const {
@@ -115,6 +174,11 @@ QUrl UiRegistryImpl::pageSource(const QString& pageId) const {
 bool UiRegistryImpl::isFullscreenPage(const QString& pageId) const {
     const Entry* entry = findPage(pageId);
     return entry && entry->kind == Kind::FullscreenPage;
+}
+
+bool UiRegistryImpl::isTopTab(const QString& pageId) const {
+    const Entry* entry = findPage(pageId);
+    return entry && entry->kind == Kind::TopTab;
 }
 
 QString UiRegistryImpl::fullscreenPageId() const {
@@ -179,6 +243,10 @@ QUrl NavigatorImpl::currentSource() const {
 
 bool NavigatorImpl::fullscreen() const {
     return m_registry.isFullscreenPage(m_current.pageId);
+}
+
+QString NavigatorImpl::currentTopTab() const {
+    return m_registry.isTopTab(m_current.pageId) ? m_current.pageId : QString();
 }
 
 bool NavigatorImpl::enterFullscreen() {

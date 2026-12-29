@@ -71,7 +71,7 @@ SettingsSection {
         width: section.width
         visible: ReplayGain.status.length > 0
         text: ReplayGain.status
-        font: Theme.small
+        font: Theme.monoSmall
         color: Theme.inkMuted
         wrapMode: Text.Wrap
     }
@@ -134,7 +134,7 @@ SettingsSection {
         width: section.width
         visible: R128.status.length > 0
         text: R128.status
-        font: Theme.small
+        font: Theme.monoSmall
         color: Theme.inkMuted
         wrapMode: Text.Wrap
     }

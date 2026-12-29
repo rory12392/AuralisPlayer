@@ -1,6 +1,7 @@
 #include "shell/jobs_controller.h"
 
 #include "shell/core_bindings.h"
+#include "waveform/waveform_service.h"
 
 #include <QJSEngine>
 #include <QTimer>
@@ -10,17 +11,26 @@ namespace auralis::ui {
 JobsController::JobsController(JobRunner& runner, QObject* parent)
     : QObject(parent), m_runner(runner) {
     connect(&runner, &JobRunner::submitted, this, [this](quint64 id, const QString& name) {
-        if (name == kScanJobName) {
+        if (name == kScanJobName || name == core::WaveformService::kJobName) {
             return;
         }
         m_jobs.insert(id, Job{name});
-        // 不到 kShowDelayMs 就結束的工作在這之前已經被 finished 拿掉，不會出現
-        QTimer::singleShot(kShowDelayMs, this, [this, id] {
-            if (auto it = m_jobs.find(id); it != m_jobs.end()) {
-                it->shown = true;
-                emit changed();
-            }
-        });
+        showLater(id);
+    });
+    connect(&runner, &JobRunner::deferredChanged, this, [this](quint64 id) {
+        const auto it = m_jobs.find(id);
+        // 訊號的順序可能和發生的順序不同，看現在的狀態
+        const bool deferred = m_runner.isDeferred(id);
+        if (it == m_jobs.end() || it->deferred == deferred) {
+            return;
+        }
+        it->deferred = deferred;
+        if (!deferred) {
+            showLater(id);
+        } else if (it->shown) {
+            it->shown = false;
+            emit changed();
+        }
     });
     connect(&runner, &JobRunner::progress, this, [this](quint64 id, double fraction) {
         if (auto it = m_jobs.find(id); it != m_jobs.end()) {
@@ -37,6 +47,18 @@ JobsController::JobsController(JobRunner& runner, QObject* parent)
             if (shown) {
                 emit changed();
             }
+        }
+    });
+}
+
+void JobsController::showLater(quint64 id) {
+    const int ticket = ++m_jobs[id].showTicket;
+    // 不到 kShowDelayMs 就結束的工作在這之前已經被 finished 拿掉，不會出現
+    QTimer::singleShot(kShowDelayMs, this, [this, id, ticket] {
+        if (auto it = m_jobs.find(id);
+            it != m_jobs.end() && !it->deferred && it->showTicket == ticket) {
+            it->shown = true;
+            emit changed();
         }
     });
 }

@@ -11,6 +11,7 @@ import "ListActions.js" as ListActions
 // 鍵盤焦點在格線本身（方向鍵、Enter 開專輯詳細），格子不另外取得焦點。
 // T-25：以整張專輯為單位選取（Shift＋方向鍵、Ctrl＋點擊、Ctrl+A；選取的格子 surfaceRaised 底）、
 // Shift+Enter 接著播放、Ctrl+Enter 加到佇列最後、右鍵選單、拖放。
+// T-236（AC-37-6）：Home、End、PageUp、PageDown，按字母、數字或注音鍵跳到首字符合的下一張。
 GridView {
     id: grid
     objectName: "albumGrid"
@@ -76,10 +77,14 @@ GridView {
         contain: GridView.Contain,
         rowStep: grid.columns,
         colStep: 1,
-        activate: row => grid.openRequested(row)
+        activate: row => grid.openRequested(row),
+        pageStep: grid.columns * Math.max(1, Math.floor(grid.height / grid.cellHeight)),
+        // 比對的欄位跟著排序：依專輯藝人排時比藝人，其他比專輯名
+        jump: (from, key) => grid.source.albums.nextStartingWith(from, key, LibraryAlbums.sort === "artist")
     })
 
-    Keys.onPressed: event => event.accepted = ListActions.handleKey(grid.actions, event)
+    Keys.onPressed: event => event.accepted = ListActions.handleGridKey(grid.actions, event)
+                                              || ListActions.handleKey(grid.actions, event)
     onActiveFocusChanged: {
         if (activeFocus && currentIndex < 0 && count > 0)
             currentIndex = 0

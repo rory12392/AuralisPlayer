@@ -31,7 +31,7 @@ const QString kLight = QStringLiteral("light");
 const QString kFollow = QStringLiteral("follow");
 
 // 淺色全螢幕底色（DESIGN §2.3）：沒有封面時 Paper 的 bg
-constexpr quint32 kNoCoverLight = 0xf4f2ee;
+constexpr quint32 kNoCoverLight = 0xf2f2f0;
 constexpr double kMinLightness = 0.92;
 constexpr double kMaxLightSaturation = 0.30;
 
@@ -51,11 +51,14 @@ ThemeController::ThemeController(QString settingsPath, QStyleHints* hints,
       m_readAnimation(std::move(readAnimation)) {
     m_mode = validMode(
         QSettings(m_settingsPath, QSettings::IniFormat).value(kThemeKey, kSystem).toString());
-    // 拉丁字與數字用附帶的字型；中日文由後面的系統字型補（字族清單就是退回順序）
-    m_sans.setFamilies({QStringLiteral("Jost"), QStringLiteral("Microsoft JhengHei UI"),
-                        QStringLiteral("Yu Gothic UI"), QStringLiteral("Segoe UI")});
-    m_mono.setFamilies({QStringLiteral("IBM Plex Mono"), QStringLiteral("Microsoft JhengHei UI"),
-                        QStringLiteral("Consolas")});
+    // 標題與等寬的拉丁字、數字用附帶的字型，內文用系統字；中日文由後面的系統字型補
+    // （字族清單就是退回順序）
+    m_heading.setFamilies({QStringLiteral("Michroma"), QStringLiteral("Microsoft JhengHei UI"),
+                           QStringLiteral("Yu Gothic UI"), QStringLiteral("Segoe UI")});
+    m_sans.setFamilies({QStringLiteral("Segoe UI"), QStringLiteral("Microsoft JhengHei UI"),
+                        QStringLiteral("Yu Gothic UI")});
+    m_mono.setFamilies({QStringLiteral("JetBrains Mono"), QStringLiteral("Microsoft JhengHei UI"),
+                        QStringLiteral("Yu Gothic UI"), QStringLiteral("Consolas")});
     updateDark();
     if (m_hints) {
         connect(m_hints, &QStyleHints::colorSchemeChanged, this, &ThemeController::updateDark);
@@ -205,9 +208,9 @@ QColor ThemeController::lightBackdrop(const QVariant& rgb) const {
     return QColor::fromRgb(lightBackdropRgb(input));
 }
 
-QFont ThemeController::makeFont(bool mono, int pixelSize, int weight, qreal letterSpacing,
+QFont ThemeController::makeFont(FontRole role, int pixelSize, int weight, qreal letterSpacing,
                                 bool uppercase) const {
-    QFont font = mono ? m_mono : m_sans;
+    QFont font = role == HeadingFont ? m_heading : role == MonoFont ? m_mono : m_sans;
     font.setPixelSize(pixelSize);
     font.setWeight(static_cast<QFont::Weight>(weight));
     if (letterSpacing != 0) {
@@ -255,8 +258,7 @@ ThemeController* ThemeController::create(QQmlEngine*, QJSEngine*) {
 
 QStringList loadBundledFonts() {
     QStringList families;
-    for (const char* file :
-         {"Jost-VariableFont_wght.ttf", "IBMPlexMono-Light.ttf", "IBMPlexMono-Regular.ttf"}) {
+    for (const char* file : {"Michroma-Regular.ttf", "JetBrainsMono-VariableFont_wght.ttf"}) {
         const QString path = QStringLiteral(":/qt/qml/Auralis/Ui/fonts/") + QLatin1String(file);
         const int id = QFontDatabase::addApplicationFont(path);
         if (id < 0) {

@@ -27,6 +27,7 @@ qt_add_qml_module(auralis_mod_playlists_qml
         playlist_store_remap.cpp
         playlists_controller.cpp
         playlists_controller.h
+        playlists_controller_search.cpp
         playlist_tracks.cpp
         playlist_tracks.h
         playlist_tracks_selection.cpp

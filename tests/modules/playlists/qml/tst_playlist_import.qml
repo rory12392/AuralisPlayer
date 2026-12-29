@@ -79,6 +79,52 @@ Item {
             compare(Object.keys(PlaylistImport.result).length, 0)
         }
 
+        // T-243（AC-37-9，P-236）：找不到的很多時清單讓出高度，對話框留在視窗裡，欄位與按鈕都看得到、
+        // 上下不貼在一起
+        function test_long_list_leaves_room_data() {
+            return [
+                { tag: "1600x900", width: 1600, height: 900, name: "很多.m3u8", full: true },
+                { tag: "960x640", width: 960, height: 640, name: "很多.m3u8", full: false },
+                { tag: "960x640 標題兩行", width: 960, height: 640, full: false,
+                  name: "從另一台電腦搬過來的很長很長很長很長很長很長很長很長很長很長的播放清單名稱.m3u8" }
+            ]
+        }
+        function test_long_list_leaves_room(data) {
+            const window = root.Window.window
+            const before = Qt.size(window.width, window.height)
+            window.width = data.width
+            window.height = data.height
+            let text = "#EXTM3U\n"
+            for (let i = 1; i <= 14; ++i)
+                text += "D:\\不存在\\專輯 " + i + "\\曲目.flac\n"
+            PlaylistImport.importFiles([plProbe.writePlaylist(data.name, text)])
+            const dialog = importDialog()
+            tryVerify(() => dialog.opened)
+            waitForRendering(dialog.contentItem)
+            const area = name => {
+                const target = findChild(dialog.contentItem, name)
+                const at = target.mapToItem(window.contentItem, 0, 0)
+                return Qt.rect(at.x, at.y, target.width, target.height)
+            }
+            const list = area("importMissingList")
+            const apply = area("remapApply")
+            const footerTop = dialog.footer.mapToItem(window.contentItem, 0, 0).y
+            // 頁尾的按鈕上下各留 space6
+            verify(footerTop >= apply.y + apply.height, "兩顆按鈕疊在一起")
+            if (data.full)
+                compare(list.height, 240)
+            verify(list.height >= 2 * Theme.rowHeightCompact && list.height <= 240, "清單高 " + list.height)
+            verify(area("remapTitle").y - (list.y + list.height) >= Theme.space6, "小標貼著清單")
+            const frame = dialog.background.mapToItem(window.contentItem, 0, 0)
+            verify(frame.y >= Theme.space6, "對話框上緣 " + frame.y)
+            verify(frame.y + dialog.height <= data.height - Theme.space6, "對話框超出視窗")
+            verify(footerTop + dialog.footer.height <= frame.y + dialog.height + 1, "頁尾超出對話框")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !dialog.opened)
+            window.width = before.width
+            window.height = before.height
+        }
+
         // T-52（AC-12-3）：重新對應區預填共同資料夾；「瀏覽」開資料夾選擇；套用並重新檢查後數字更新，
         // 全部找到時按鈕變「完成」、重新對應區收起來
         function test_remap_area_prefill_browse_apply_done() {

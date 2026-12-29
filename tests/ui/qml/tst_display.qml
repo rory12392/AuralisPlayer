@@ -50,7 +50,7 @@ Item {
             for (const name of ["play", "pause", "previous", "next", "shuffle", "repeat", "repeat-one", "search",
                                 "clear", "add", "chevron-up", "chevron-down", "chevron-right", "sort-asc",
                                 "sort-desc", "folder", "settings", "fullscreen", "fullscreen-exit", "more",
-                                "drag-handle", "warning", "panel"]) {
+                                "drag-handle", "warning", "panel", "queue"]) {
                 verify(names.indexOf(name) >= 0, "缺少圖示：" + name)
                 verify(IconLibrary.path(name).startsWith("M"), "路徑讀不出來：" + name)
             }
@@ -95,19 +95,19 @@ Item {
         name: "StatusTag"
         when: windowShown
 
-        function test_text_and_glow_only_on_amber() {
+        function test_text_and_solid_square_dot() {
             compare(amberTag.Accessible.name, "位元完美")
-            // 光暈層只在 amber
-            let amberLayers = 0
-            for (const child of amberTag.children[0].children)
-                if (child.spread !== undefined)
-                    ++amberLayers
-            compare(amberLayers, amberTag.glowLayers)
-            let idleLayers = 0
-            for (const child of idleTag.children[0].children)
-                if (child.spread !== undefined)
-                    ++idleLayers
-            compare(idleLayers, 0)
+            // 指示點是 6px 實心方點，沒有光暈；idle 是空心點
+            compare(amberTag.children[0].children.length, 1)
+            const dot = amberTag.children[0].children[0]
+            compare(dot.width, 6)
+            compare(dot.height, 6)
+            compare(dot.radius, 0)
+            compare(dot.border.width, 0)
+            compare(dot.color, Theme.amber)
+            const idleDot = idleTag.children[0].children[0]
+            compare(idleDot.color, Theme.transparent)
+            compare(idleDot.border.width, 1)
         }
     }
 
@@ -172,6 +172,8 @@ Item {
         when: windowShown
 
         function test_shows_after_delay() {
+            // 計時器從視窗顯示就在跑：先設成已顯示讓它停下，再設回 false 才會從這裡重新計時
+            skeleton.shown = true
             skeleton.shown = false
             verify(!skeleton.shown)
             // 介面規範 §6：超過 150 毫秒才顯示

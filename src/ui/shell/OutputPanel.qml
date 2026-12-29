@@ -1,31 +1,37 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 
-// 輸出面板（畫面規格 S-14）：從輸出按鈕上方彈出的 Panel（標題「輸出」，右上「Ctrl O」），不是 modal。
+// 輸出面板（畫面規格 S-14）：從上排的輸出按鈕往下開的浮層（標題「輸出」，右上「Ctrl O」），不是 modal。
 // 裝置區：一列一個「輸出路徑＋裝置」，選了立即生效、從目前位置繼續播（AC-02-6）；開著時按 1、2、3…
 // 直接選。之後是進階輸出模組登記的區塊（addOutputPanelSection：DSD 輸出、ReplayGain，模組停用時沒有）、
-// 訊號路徑（來源 → 處理 → 送到 DAC）與說明。資料都來自 Output。
+// 訊號路徑（來源 → 處理 → 送到 DAC）、低干擾與說明。區塊之間是 1px 髮絲線；標題列固定，下面的內容放不下時捲動。
+// 資料都來自 Output。
 Popover {
     id: popover
 
     width: 2 * Theme.panelWidth
 
-    // 面板從按鈕往上長，最高到視窗頂端（留 space2）：小視窗（960×640）加上模組的區塊時放不下，
-    // 由裝置清單讓出高度（至少留 2 列，其餘捲動），標題與各區塊都留在視窗內
-    // 面板與清單的高度來自兩層 Column 的排版；浮層裡的 Column 有時沒跟著內容重排（停在舊高度，例：
-    // 裝置列在背景列舉完重建後清單仍是「沒有裝置」的高度），量出的其餘高度就錯、面板頂端跑出視窗。
+    // 面板從按鈕往下長，最低到視窗底端（留 space2）：小視窗（960×640）加上模組的區塊時放不下，
+    // 先由裝置清單讓出高度（至少留 2 列，其餘捲動），還是放不下時整個內容捲動，標題留在上面
+    // 面板與清單的高度來自好幾層 Column 的排版；浮層裡的 Column 有時沒跟著內容重排（停在舊高度，例：
+    // 裝置列在背景列舉完重建後清單仍是「沒有裝置」的高度），量出的其餘高度就錯、面板底端跑出視窗。
     // 所以量之前與改完清單高度後都先排好，兩邊的高度才對得上
     function fitToWindow() {
         if (!popover.parent)
             return
         devices.forceLayout()
         content.forceLayout()
-        const room = popover.parent.mapToItem(null, 0, 0).y - 2 * Theme.space2
-        const others = panel.implicitHeight - deviceList.height
+        const top = popover.parent.mapToItem(null, 0, popover.parent.height).y
+        const room = popover.parent.Window.height - top - 2 * Theme.space2
+        const others = scope.chromeHeight + view.contentHeight - deviceList.height
         deviceList.maxHeight = Math.max(2 * Theme.space12, room - others)
         content.forceLayout()
+        view.maxHeight = Math.max(0, room - scope.chromeHeight)
     }
-    onAboutToShow: fitToWindow()
+    onAboutToShow: {
+        view.contentY = 0
+        fitToWindow()
+    }
 
     // 開著時視窗大小或區塊的高度變了就重新量（量完的高度相同時不會再觸發）
     Connections {
@@ -36,7 +42,7 @@ Popover {
         }
     }
     Connections {
-        target: panel
+        target: content
         function onImplicitHeightChanged() {
             if (popover.visible)
                 Qt.callLater(popover.fitToWindow)
@@ -51,12 +57,49 @@ Popover {
         }
     }
 
+    component SectionLine: Rectangle {
+        width: parent ? parent.width : 0
+        height: Theme.hairline
+        color: Theme.line
+    }
+
+    // 訊號路徑的一格：小標＋等寬數值。maxWidth 有給時數值在這個寬度內換行，沒有給時照內容寬
+    component PathValue: Column {
+        id: pathValue
+        property string label
+        property string value
+        property string valueName
+        property real maxWidth: -1
+
+        spacing: Theme.space1
+        Accessible.role: Accessible.StaticText
+        Accessible.name: label + " " + value
+
+        Text {
+            text: pathValue.label
+            font: Theme.label
+            color: Theme.inkMuted
+        }
+        Text {
+            objectName: pathValue.valueName
+            width: pathValue.maxWidth >= 0 ? pathValue.maxWidth : implicitWidth
+            text: pathValue.value
+            font: Theme.monoSmall
+            color: Theme.ink
+            wrapMode: pathValue.maxWidth >= 0 ? Text.Wrap : Text.NoWrap
+        }
+    }
+
     contentItem: FocusScope {
         id: scope
         objectName: "outputPanel"
+
+        // 捲動區以外的高度：標題列、和內容的間距、底部的內距
+        readonly property real chromeHeight: view.y + Theme.space6 - view.edge
+
         focus: true
         implicitWidth: popover.width
-        implicitHeight: panel.implicitHeight
+        implicitHeight: chromeHeight + view.height
 
         // 數字鍵直接選裝置；焦點在面板裡任何地方都可以。焦點在浮層裡時殼的 Ctrl+O 收不到，這裡自己關
         Keys.onPressed: event => {
@@ -70,15 +113,70 @@ Popover {
             }
         }
 
-        Panel {
-            id: panel
-            anchors.fill: parent
-            title: qsTr("輸出")
-            index: qsTr("Ctrl O")
+        // 鍵盤焦點移到捲出去的控制項時捲到它（等版面排好再捲）
+        Window.onActiveFocusItemChanged: Qt.callLater(view.revealFocus)
 
+        Text {
+            x: Theme.space6
+            y: Theme.space6
+            text: qsTr("輸出")
+            font: Theme.label
+            color: Theme.inkMuted
+        }
+        Text {
+            anchors.right: parent.right
+            anchors.rightMargin: Theme.space6
+            y: Theme.space6
+            text: qsTr("Ctrl O")
+            font: Theme.monoSmall
+            color: Theme.inkMuted
+        }
+
+        Flickable {
+            id: view
+            objectName: "outputPanelContent"
+
+            // 內容四邊留的空間：焦點外框（向外 4px）不會被裁掉；右邊多的寬度給捲軸
+            readonly property int edge: Theme.space1
+            // 視窗放得下的高度（fitToWindow 量）；還沒量時不限
+            property real maxHeight: Number.POSITIVE_INFINITY
+
+            function revealFocus() {
+                let target = popover.visible ? view.Window.activeFocusItem : null
+                let inside = false
+                for (let p = target; p && !inside; p = p.parent) {
+                    // 裝置列由清單自己捲，外層只要露出整個清單
+                    if (p === deviceList)
+                        target = deviceList
+                    inside = p === content
+                }
+                if (!inside)
+                    return
+                const top = target.mapToItem(view.contentItem, 0, 0).y - view.edge
+                const bottom = top + target.height + 2 * view.edge
+                if (top < view.contentY)
+                    view.contentY = Math.max(0, top)
+                else if (bottom > view.contentY + view.height)
+                    view.contentY = Math.min(top, bottom - view.height)
+            }
+
+            x: Theme.space6 - edge
+            y: Theme.space6 + Theme.lineLabel + Theme.space4 - edge
+            width: scope.width - x - Theme.space2
+            height: Math.min(contentHeight, maxHeight)
+            contentHeight: content.implicitHeight + 2 * edge
+            boundsBehavior: Flickable.StopAtBounds
+            clip: true
+            ScrollBar.vertical: ScrollBar {}
+            WheelScroll { flickable: view }
+            onHeightChanged: Qt.callLater(view.revealFocus)
+
+            // 標題以下的內容（content）。放得下時和內容一樣高、不捲動
             Column {
                 id: content
-                width: parent.width
+                x: view.edge
+                y: view.edge
+                width: scope.width - 2 * Theme.space6
                 spacing: Theme.space4
 
                 // 裝置多時（每個輸出路徑都列一次）只顯示 6 列、其餘捲動，面板不超出視窗
@@ -143,7 +241,7 @@ Popover {
                         Text {
                             visible: Output.devices.length === 0
                             text: qsTr("沒有可用的輸出裝置")
-                            font: Theme.body
+                            font: Theme.bodyMedium
                             color: Theme.inkMuted
                         }
                     }
@@ -156,21 +254,35 @@ Popover {
                     visible: Output.devices.some(row => row.path === "ASIO")
                 }
 
-                // 進階輸出模組的區塊；每一塊各自載入，壞掉只影響那一塊
+                // 進階輸出模組的區塊，每一塊上面一條髮絲線；各自載入，壞掉只影響那一塊
                 Repeater {
                     model: UiRegistry.outputPanelSections
-                    delegate: PageArea {
+                    delegate: Item {
+                        id: section
                         required property var modelData
                         width: parent ? parent.width : 0
-                        height: item ? item.implicitHeight : Theme.barHeight
-                        source: modelData.source
+                        height: area.y + area.height
+
+                        SectionLine {}
+                        PageArea {
+                            id: area
+                            y: Theme.hairline + content.spacing
+                            width: section.width
+                            height: item ? item.implicitHeight : Theme.barHeight
+                            // 靠邊的控制項的焦點外框要露出來，由外層的捲動區裁切
+                            clip: false
+                            source: section.modelData.source
+                        }
                     }
                 }
 
-                Rectangle {
-                    width: parent.width
-                    height: Theme.hairline
-                    color: Theme.line
+                SectionLine {}
+
+                Text {
+                    visible: Output.active
+                    text: qsTr("訊號路徑")
+                    font: Theme.label
+                    color: Theme.inkMuted
                 }
 
                 // 訊號路徑：來源 → 處理 → 送到 DAC。整列同面板內容寬（T-194，P-115）：「來源」「送到 DAC」
@@ -182,10 +294,11 @@ Popover {
                     width: parent.width
                     spacing: Theme.space4
 
-                    Readout {
-                        id: sourceReadout
+                    PathValue {
+                        id: sourceValue
                         label: qsTr("來源")
                         value: Output.sourceText
+                        valueName: "signalPathSourceText"
                     }
                     Icon {
                         id: firstArrow
@@ -193,29 +306,14 @@ Popover {
                         name: "chevron-right"
                         tone: "muted"
                     }
-                    // 「處理」：和 Readout 同樣的標籤與等寬數值，但數值有寬度限制、可以換行
-                    Column {
+                    PathValue {
                         objectName: "signalPathProcessing"
-                        width: Math.max(0, signalPath.width - sourceReadout.width - dacReadout.width
-                                           - firstArrow.width - secondArrow.width
-                                           - 4 * signalPath.spacing)
-                        spacing: Theme.space1
-                        Accessible.role: Accessible.StaticText
-                        Accessible.name: qsTr("處理") + " " + Output.processingText
-
-                        Text {
-                            text: qsTr("處理")
-                            font: Theme.label
-                            color: Theme.inkMuted
-                        }
-                        Text {
-                            objectName: "signalPathProcessingText"
-                            width: parent.width
-                            text: Output.processingText
-                            font: Theme.monoReadout
-                            color: Theme.ink
-                            wrapMode: Text.Wrap
-                        }
+                        label: qsTr("處理")
+                        value: Output.processingText
+                        valueName: "signalPathProcessingText"
+                        maxWidth: Math.max(0, signalPath.width - sourceValue.width - dacValue.width
+                                              - firstArrow.width - secondArrow.width
+                                              - 4 * signalPath.spacing)
                     }
                     Icon {
                         id: secondArrow
@@ -223,13 +321,25 @@ Popover {
                         name: "chevron-right"
                         tone: "muted"
                     }
-                    Readout {
-                        id: dacReadout
+                    PathValue {
+                        id: dacValue
                         objectName: "signalPathDac"
                         label: qsTr("送到 DAC")
                         value: Output.formatText
+                        valueName: "signalPathDacText"
                     }
                 }
+
+                SectionLine {
+                    visible: Output.active
+                }
+
+                OutputPanelLowInterference {
+                    width: parent.width
+                    onCloseRequested: popover.close()
+                }
+
+                SectionLine {}
 
                 Item {
                     width: parent.width
@@ -256,7 +366,8 @@ Popover {
                         text: qsTr("輸出進階設定")
                         onClicked: {
                             popover.close()
-                            Navigator.open("settings", {"section": "output"})
+                            // request：已經在設定頁、自己換到別區之後再按，參數不同才會再切過去
+                            Navigator.open("settings", {"section": "output", "request": Date.now()})
                         }
                     }
                 }

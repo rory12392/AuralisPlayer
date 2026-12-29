@@ -1,6 +1,7 @@
 // 進階輸出模組的進入點：註冊 DSF／DFF 音源、DSD 包裝器（依 DSD 輸出方式）與其設定區塊、
 // ReplayGain 處理器與其區塊、R128 計算、output 類型外掛的輸出路徑（ASIO 外掛，T-103）。
 #include "dop_sink.h"
+#include "dsd_decimator.h"
 #include "dsd_mode_controller.h"
 #include "dsd_source.h"
 #include "native_dsd_sink.h"
@@ -74,6 +75,8 @@ public:
             std::make_unique<DsdModeController>(host.settings(), host.outputs(), host.playback(),
                                                 &host.notifier(), makeDsdSink, nativeDsd);
         DsdModeController::setInstance(m_dsdMode.get());
+        // DSD 重新調變（US-31）的第一步；轉換器不收 DSD 時引擎不會用到它
+        host.outputs().setDsdToPcm(std::make_shared<DsdFloatConverter>());
         host.ui().addSettingsSection(
             {QStringLiteral("dsd"), QCoreApplication::translate("HiresOutputModule", "DSD"),
              QUrl(QStringLiteral("qrc:/qt/qml/Auralis/Out/DsdSettingsSection.qml")), 10});

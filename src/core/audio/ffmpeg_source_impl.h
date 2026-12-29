@@ -2,6 +2,8 @@
 
 // FFmpeg 音源的內部宣告：只給 ffmpeg_source.cpp（開檔與白名單）與
 // ffmpeg_source_decode.cpp（解碼與跳轉）用，其他地方用 ffmpeg_source.h 的工廠。
+#include "audio/ffmpeg_source_memory.h"
+
 #include <auralis/audio_source.h>
 
 #include <QLoggingCategory>
@@ -36,7 +38,9 @@ struct FrameFreer {
 
 class FfmpegSource final : public IAudioSource {
 public:
-    static Result<std::unique_ptr<IAudioSource>> open(const QString& path);
+    /// content 不是空的時從記憶體開，path 只用來看副檔名與寫日誌。
+    static Result<std::unique_ptr<IAudioSource>>
+    open(const QString& path, const std::shared_ptr<const FileContent>& content);
 
     AudioFormat format() const override { return m_format; }
     qint64 lengthFrames() const override { return m_length; }
@@ -48,6 +52,8 @@ private:
     Result<bool> decodeNext();
     qint64 frameStart() const;
 
+    /// 從記憶體開時的 IO（從檔案開時是空的）。m_formatContext 借用它，所以要排在前面、比它晚解構。
+    std::unique_ptr<FfmpegMemoryInput> m_memory;
     std::unique_ptr<AVFormatContext, FormatCloser> m_formatContext;
     std::unique_ptr<AVCodecContext, CodecFreer> m_codec;
     std::unique_ptr<AVPacket, PacketFreer> m_packet{av_packet_alloc()};

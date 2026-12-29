@@ -1,7 +1,11 @@
 #include "shell/core_bindings.h"
 
 #include "modules/core_services.h"
+#include "palette/palette_controller.h"
 #include "shell/jobs_controller.h"
+#include "shell/low_interference_controller.h"
+#include "shell/signal_status_controller.h"
+#include "shell/waveform_controller.h"
 
 #include <QJSEngine>
 #include <QQmlEngine>
@@ -26,6 +30,21 @@ void bindCoreServices(core::CoreServices& services) {
     if (!services.jobs.findChild<JobsController*>(QString(), Qt::FindDirectChildrenOnly)) {
         new JobsController(services.jobs, &services.jobs);
     }
+    if (!services.jobs.findChild<LowInterferenceController*>(QString(),
+                                                             Qt::FindDirectChildrenOnly)) {
+        new LowInterferenceController(services.jobs, &services.jobs);
+    }
+    if (!services.playback.findChild<SignalStatusController*>(QString(),
+                                                              Qt::FindDirectChildrenOnly)) {
+        new SignalStatusController(services.playback, &services.playback);
+    }
+    if (detail::palette() == nullptr) {
+        new PaletteController(services.ui, services.searchHub, &services.searchHub);
+    }
+    auto* waveform =
+        services.waveform.findChild<WaveformController*>(QString(), Qt::FindDirectChildrenOnly);
+    WaveformController::setInstance(
+        waveform ? waveform : new WaveformController(services.waveform, &services.waveform));
 }
 
 namespace detail {
@@ -48,6 +67,21 @@ JobsController* jobs() {
     return g_services
                ? g_services->jobs.findChild<JobsController*>(QString(), Qt::FindDirectChildrenOnly)
                : nullptr;
+}
+LowInterferenceController* lowInterference() {
+    return g_services ? g_services->jobs.findChild<LowInterferenceController*>(
+                            QString(), Qt::FindDirectChildrenOnly)
+                      : nullptr;
+}
+SignalStatusController* signalStatus() {
+    return g_services ? g_services->playback.findChild<SignalStatusController*>(
+                            QString(), Qt::FindDirectChildrenOnly)
+                      : nullptr;
+}
+PaletteController* palette() {
+    return g_services ? g_services->searchHub.findChild<PaletteController*>(
+                            QString(), Qt::FindDirectChildrenOnly)
+                      : nullptr;
 }
 } // namespace detail
 

@@ -15,7 +15,9 @@ namespace auralis::ui {
 /// 主視窗狀態列的背景工作（介面規範 §6「背景工作」）：QML 以單例 Jobs 取用。訂閱 JobRunner 的
 /// submitted、progress、finished；執行超過 kShowDelayMs 還沒結束的工作才顯示（歌詞查詢多半很快，
 /// 避免狀態列閃一下）。同時有好幾個時顯示最早排入的那個，其餘以 moreCount 表示。
-/// 掃描（名稱 kScanJobName）在狀態列有自己的一塊，這裡不顯示。
+/// 掃描（名稱 kScanJobName）在狀態列有自己的一塊，這裡不顯示；波形輪廓（WaveformService::kJobName）
+/// 每首都會有，也不顯示。
+/// 播放中被暫緩的工作（JobRunner::deferredChanged）不顯示，恢復後重新算 kShowDelayMs。
 /// 執行緒：只在 UI 執行緒使用；JobRunner 的訊號從工作執行緒以 queued connection 送進來。
 // 由 QML 引擎取用的單例，型別註冊會繼承它，所以不能標 final
 class JobsController : public QObject {
@@ -59,7 +61,12 @@ private:
         QString name;
         double progress = -1; // < 0：還沒回報進度
         bool shown = false;
+        bool deferred = false; // 被暫緩，不顯示
+        int showTicket = 0;    // 重新計時後，之前的計時作廢
     };
+
+    /// 過 kShowDelayMs 還在執行就顯示。
+    void showLater(quint64 id);
 
     /// 顯示中、編號最小的工作；沒有時 end()。
     QMap<quint64, Job>::const_iterator current() const;

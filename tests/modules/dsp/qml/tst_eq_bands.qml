@@ -229,5 +229,39 @@ Item {
             const y0 = cell("eqBandEnabled", 0).mapToItem(flick, 0, 0).y
             verify(y0 >= 0 && y0 <= flick.height, y0)
         }
+
+        // 對齊（T-239）：靠右的數值欄（頻率、Q）表頭也靠右、右緣相同；勾選框和同一列的滑桿垂直置中；
+        // 列高是 rowHeightCompact；整張表停用時增益讀數和其他數值欄一樣用停用色
+        function test_h_columnsAlign() {
+            const table = find(section, "eqBandTable")
+            for (const [header, field] of [["eqHeaderFreq", "eqBandFreq"], ["eqHeaderQ", "eqBandQ"]]) {
+                const head = find(table, header)
+                verify(head !== null, header)
+                compare(head.horizontalAlignment, Text.AlignRight)
+                compare(head.mapToItem(table, head.width, 0).x,
+                        cell(field, 0).mapToItem(table, cell(field, 0).width, 0).x)
+            }
+            compare(cell("eqBandRow", 0).height, Theme.rowHeightCompact)
+            const box = cell("eqBandEnabled", 3).indicator
+            const slider = cell("eqBandGain", 3)
+            compare(box.mapToItem(table, 0, box.height / 2).y, slider.mapToItem(table, 0, slider.height / 2).y)
+
+            // 正負值靠右對齊：右緣相同
+            Equalizer.setBandGain(3, 6.5)
+            Equalizer.setBandGain(4, -12.5)
+            const plus = cell("eqBandGainReadout", 3)
+            const minus = cell("eqBandGainReadout", 4)
+            compare(plus.text, "+6.5 dB")
+            compare(minus.text, "−12.5 dB")
+            compare(plus.x + plus.width, minus.x + minus.width)
+            verify(minus.paintedWidth <= minus.width)
+            Equalizer.setBandGain(3, 0)
+            Equalizer.setBandGain(4, 0)
+
+            compare(plus.color, Theme.inkMuted)
+            Equalizer.selectPreset(0)
+            compare(plus.color, Theme.inkFaint)
+            Equalizer.selectPreset(1)
+        }
     }
 }

@@ -20,7 +20,7 @@ set(AURALIS_PRIVATE_PLUGINS_DIR "" CACHE PATH "研究用外掛的資料夾（rep
 include(cmake/AuralisPrivatePlugins.cmake)
 auralis_check_private_plugins_allowed()
 
-project(AuralisPlayer VERSION 1.4.0 DESCRIPTION "Windows 桌面音樂播放器" LANGUAGES CXX)
+project(AuralisPlayer VERSION 1.5.0 DESCRIPTION "Windows 桌面音樂播放器" LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -32,7 +32,9 @@ option(AURALIS_DEV_UI "元件展示頁 dev/ui（只在開發建置；發佈建�
 option(AURALIS_BUILD_SDK_EXAMPLES "建置 sdk/examples/ 的範例外掛（不進打包、不是官方外掛；載入測試要它）" ON)
 
 if(MSVC)
-    add_compile_options(/W4 /WX /permissive- /utf-8 /Zc:__cplusplus)
+    # 4864：MSVC 14.52 對 qmlcachegen 產生的程式（std::move(x).to<…>()）報「缺 template 關鍵字」，
+    # 產生的程式改不到；14.42 沒有這個警告，本機建置看不出來（v1.5.0 的 CI 才發現）
+    add_compile_options(/W4 /WX /wd4864 /permissive- /utf-8 /Zc:__cplusplus)
     add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 # 中文版 MSVC 的相依標頭追蹤要在建立任何目標之前設定

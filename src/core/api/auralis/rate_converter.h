@@ -1,6 +1,7 @@
 #pragma once
 
 #include <auralis/audio_format.h>
+#include <auralis/dsd.h>
 #include <auralis/result.h>
 
 #include <QList>
@@ -49,7 +50,8 @@ struct RateConversionStatus {
         /// 來源，或不給格式而裝置沒有更高的同族取樣率），或裝置能力不明（deviceRates 是空的，
         /// 例：共享模式）。這次播放中以轉換後的格式開不了裝置而退回原取樣率時也是這個狀態。
         NotHigher,
-        /// 有轉換器但這首是 DSD（DoP、原生 DSD、DSD 轉 PCM 都不經轉換器，AC-20-5）。
+        /// 有轉換器但這首是 DSD（DoP、原生 DSD、DSD 轉 PCM 都不經轉換器，AC-20-5）；
+        /// 開了重新調變而這首不符合條件、直通時也是這個狀態。
         Dsd,
         /// 這首 PCM 經轉換器調變成 DSD（PCM 轉 DSD，US-28）：sourceRate → outputRate（DSD
         /// 位元率），
@@ -60,6 +62,9 @@ struct RateConversionStatus {
         /// DSD 速率上限；T-197）。上限取樣率核心不知道：外掛因使用者的上限而不轉換時也是這個
         /// 狀態，畫面依 deviceRates 與上限再判斷要寫哪一種原因。
         Unsupported,
+        /// 這首 DSD 重新調變（US-31）：sourceRate（DSD）→ intermediateRate（PCM）→ outputRate
+        /// （更高的 DSD 位元率），以 DoP 或原生 DSD 送出。
+        DsdRemodulated,
     };
     State state = State::Off;
     /// 來源取樣率（Hz）；DSD 是 DSD 取樣率。
@@ -69,6 +74,8 @@ struct RateConversionStatus {
     quint32 outputRate = 0;
     /// 決定時用的裝置取樣率（NotHigher、Unsupported 時算「<目標> kHz」用）；Off、Dsd 時是空的。
     QList<quint32> deviceRates;
+    /// DsdRemodulated 時中間 PCM 的取樣率（Hz，例：352800）；其他狀態是 0。
+    quint32 intermediateRate = 0;
 
     friend bool operator==(const RateConversionStatus&, const RateConversionStatus&) = default;
 };
@@ -85,7 +92,8 @@ struct RateConvertResult {
 /// 交給 ProcessorChain::setRateConverter；函式和外掛 SDK 的 AuralisRateConverterApi 一一對應
 /// （prepare 對應 create：換一組輸入／輸出格式時釋放舊的、建立新的）。
 /// 處理順序：處理器（ReplayGain 100 → 等化器 200）→ 轉換器 → 音量（AC-21-7）。
-/// DSD（DoP、原生 DSD、DSD 轉 PCM）一律不經轉換器（AC-20-5）。
+/// DSD（DoP、原生 DSD、DSD 轉 PCM）不經轉換器（AC-20-5）；例外是 DSD 重新調變（US-31）：
+/// acceptsDsdSource() 為 true 時，引擎先把 DSD 轉成浮點 PCM 再交給轉換器。
 /// 樣本一律是交錯的 64 位元浮點，滿刻度 ±1.0。
 /// 執行緒：同一個物件同一時間只有一條執行緒呼叫。outputFormat()、prepare()、lastError() 在
 /// 非即時執行緒（可以配置）；process()、drain()、reset()、latencyFrames() 在解碼執行緒，
@@ -119,6 +127,19 @@ public:
     virtual void reset() noexcept = 0;
     /// 最近一次失敗的原因（給日誌與通知列），沒有時是空字串。
     virtual QString lastError() const = 0;
+
+    /// 收不收 DSD 曲目（重新調變成更高的 DSD，US-31）。false 時引擎不問下面的函式、
+    /// 不為 DSD 問裝置能力，DSD 照原本的輸出方式原封不動送出。固定值，任何執行緒都可以讀。
+    virtual bool acceptsDsdSource() const noexcept { return false; }
+    /// DSD 來源 dsd 在裝置 caps 上要先轉成哪種浮點 PCM 再交給 prepare()、process()；
+    /// 引擎接著以這個格式問 outputFormat()，回的 DSD 速率高於來源才採用。
+    /// 這首直通時回 std::nullopt。非即時執行緒（和 outputFormat() 相同）。
+    virtual std::optional<AudioFormat> pcmForDsdSource(const DsdFormat& dsd,
+                                                       const DeviceCaps& caps) {
+        (void)dsd;
+        (void)caps;
+        return std::nullopt;
+    }
 };
 
 } // namespace auralis

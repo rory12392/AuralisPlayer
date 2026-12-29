@@ -145,7 +145,7 @@ SettingsSection {
                 horizontalAlignment: Text.AlignRight
                 text: EqFormat.db(Equalizer.preamp)
                 font: Theme.monoSmall
-                color: preampSlider.enabled ? Theme.ink : Theme.inkMuted
+                color: preampSlider.enabled ? Theme.ink : Theme.inkFaint
             }
         }
     }

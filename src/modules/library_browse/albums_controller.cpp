@@ -44,7 +44,7 @@ SearchCriteria filterOf(const SearchController& search) {
 }
 
 /// 工作執行緒：讀專輯與全部曲目並組起來；例外也轉成錯誤訊息（錯誤邊界）。
-QString readAlbums(const LibraryQuery& library, QList<AlbumEntry>& out) {
+QString readAlbums(const LibraryQuery& library, QList<AlbumEntry>& out, int& trackTotal) {
     try {
         const auto albums = library.albums();
         if (!albums) {
@@ -55,6 +55,7 @@ QString readAlbums(const LibraryQuery& library, QList<AlbumEntry>& out) {
             return tracks.error().message;
         }
         out = buildAlbums(albums.value(), tracks.value());
+        trackTotal = static_cast<int>(tracks.value().size());
         return {};
     } catch (const std::exception& e) {
         return QString::fromUtf8(e.what());
@@ -138,20 +139,21 @@ void AlbumsController::reload() {
             return;
         }
         QList<AlbumEntry> albums;
-        const QString error = readAlbums(m_library, albums);
+        int trackTotal = 0;
+        const QString error = readAlbums(m_library, albums, trackTotal);
         if (generation != *m_generation) {
             return;
         }
         QMetaObject::invokeMethod(
             this,
-            [this, generation, albums = std::move(albums), error]() mutable {
-                onLoaded(generation, std::move(albums), error);
+            [this, generation, albums = std::move(albums), trackTotal, error]() mutable {
+                onLoaded(generation, std::move(albums), trackTotal, error);
             },
             Qt::QueuedConnection);
     });
 }
 
-void AlbumsController::onLoaded(quint64 generation, QList<AlbumEntry> albums,
+void AlbumsController::onLoaded(quint64 generation, QList<AlbumEntry> albums, int trackTotal,
                                 const QString& error) {
     if (generation != *m_generation) {
         return;
@@ -160,6 +162,7 @@ void AlbumsController::onLoaded(quint64 generation, QList<AlbumEntry> albums,
     m_error = error;
     if (error.isEmpty()) {
         m_all = std::move(albums);
+        m_trackTotal = trackTotal;
         m_loaded = true;
         apply();
         updateCurrentAlbum();

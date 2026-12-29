@@ -62,7 +62,7 @@ Column {
                     text: row.modelData.thirdParty
                           ? qsTr("第三方　%1").arg(row.modelData.version)
                           : row.modelData.version
-                    font: Theme.small
+                    font: Theme.monoSmall
                     color: Theme.inkMuted
                     elide: Text.ElideRight
                 }

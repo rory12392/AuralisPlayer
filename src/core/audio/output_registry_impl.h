@@ -17,6 +17,7 @@ public:
 
     void add(std::shared_ptr<IOutputBackendFactory> factory) override;
     void setDsdSink(std::shared_ptr<DsdSink> sink) override;
+    void setDsdToPcm(std::shared_ptr<DsdToPcm> converter) override;
 
     /// 依註冊順序的全部輸出路徑。
     QList<std::shared_ptr<IOutputBackendFactory>> factories() const;
@@ -24,11 +25,14 @@ public:
     std::shared_ptr<IOutputBackendFactory> find(const QString& name) const;
     /// 目前的 DSD 包裝器（播放前交給 PlaybackEngine::setDsdSink）；沒有時 nullptr。
     std::shared_ptr<DsdSink> dsdSink() const;
+    /// 目前的 DSD 轉浮點 PCM（播放前交給 PlaybackEngine::setDsdToPcm）；沒有人註冊時 nullptr。
+    std::shared_ptr<DsdToPcm> dsdToPcm() const;
 
 private:
     mutable std::mutex m_mutex;
     QList<std::shared_ptr<IOutputBackendFactory>> m_factories;
     std::shared_ptr<DsdSink> m_dsdSink;
+    std::shared_ptr<DsdToPcm> m_dsdToPcm;
 };
 
 } // namespace auralis::core

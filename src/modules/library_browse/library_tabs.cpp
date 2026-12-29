@@ -39,7 +39,7 @@ int LibraryTabs::index() const {
 }
 
 QStringList LibraryTabs::tabs() {
-    // 分頁列由左到右的順序（S-21）；也是 LIB/tab 的值
+    // 側欄由上到下的順序（S-21）；也是 LIB/tab 的值
     static const QStringList all{QStringLiteral("albums"), QStringLiteral("artists"),
                                  QStringLiteral("folders"), QStringLiteral("tracks")};
     return all;
@@ -67,10 +67,46 @@ bool LibraryTabs::isLibraryPage(const QString& pageId) const {
     return pageId == kLibraryPage || !tabForPage(pageId, {}).isEmpty();
 }
 
+QString LibraryTabs::follow(const QString& pageId, const QVariantMap& params) {
+    const auto isAt = [&](const Visit& visit) {
+        return visit.pageId == pageId && visit.params == params;
+    };
+    if (m_visits.isEmpty() || !isAt(m_visits.constLast())) {
+        if (!m_visits.isEmpty()) {
+            m_visits.last().tab = m_tab;
+        }
+        QString tab;
+        const auto previous = m_visits.size() - 2;
+        if (previous >= 0 && isAt(m_visits.at(previous))) {
+            // 返回上一頁（或又開了上一頁，結果相同）
+            tab = m_visits.at(previous).tab;
+            m_visits.removeLast();
+        } else {
+            tab = tabForPage(pageId, params);
+            m_visits.append({pageId, params, {}});
+        }
+        if (isLibraryPage(pageId)) {
+            setTab(tab); // 空字串（沒指定）時照上次的分頁
+        }
+    }
+    return isLibraryPage(pageId) ? m_tab : QString();
+}
+
 qreal LibraryTabs::takeAlbumsScroll() {
     const qreal value = m_albumsScroll;
     m_albumsScroll = -1;
     return value;
+}
+
+bool LibraryTabs::takeArtistRequest(const QVariant& request) {
+    if (!request.isValid()) {
+        return true;
+    }
+    if (request == m_artistRequest) {
+        return false;
+    }
+    m_artistRequest = request;
+    return true;
 }
 
 void LibraryTabs::setInstance(LibraryTabs* instance) {

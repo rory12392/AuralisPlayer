@@ -12,6 +12,7 @@
 #include <QTemporaryDir>
 
 #include <atomic>
+#include <chrono>
 #include <thread>
 
 using auralis::core::builtinMigrations;
@@ -83,7 +84,7 @@ TEST_CASE("資料庫：空資料庫升到最新，建立資料模型的全部資
     const QStringList tables = {"library_roots", "folders",    "files",          "tracks",
                                 "tracks_fts",    "albums",     "covers",         "scan_reports",
                                 "rg_computed",   "playlists",  "playlist_items", "path_remaps",
-                                "lyrics_cache",  "eq_presets", "play_events"};
+                                "lyrics_cache",  "eq_presets", "play_events",    "waveform_cache"};
     for (const QString& table : tables) {
         INFO(table.toStdString());
         CHECK(scalar(*db, QStringLiteral("SELECT count(*) FROM sqlite_schema WHERE name = ?"),
@@ -136,6 +137,7 @@ TEST_CASE("資料庫：升級失敗時還原備份，不留下半套 schema") {
     const auto result = migrateDatabase(path, migrations);
     REQUIRE_FALSE(result.hasValue());
     CHECK(result.error().message.contains(QStringLiteral("已還原備份")));
+    CHECK_FALSE(result.databaseTooNew());
 
     auto db = openDb(path);
     CHECK(scalar(*db, QStringLiteral("PRAGMA user_version")).toInt() == current);
@@ -168,6 +170,49 @@ TEST_CASE("資料庫：同時啟動的程式一起升級同一個新資料庫，
     }
 }
 
+TEST_CASE("資料庫：另一個程式切換 WAL 超過 5 秒時，升級等它做完，一般開啟照舊只等 5 秒") {
+    QTemporaryDir dir(testRoot() + QStringLiteral("/migrate-XXXXXX"));
+    REQUIRE(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("library.db"));
+    // 先開的程式：新資料庫還不是 WAL，而且整個檔案被它獨占
+    auto first = openDb(path);
+    REQUIRE(scalar(*first, QStringLiteral("PRAGMA journal_mode=DELETE")).toString() ==
+            QStringLiteral("delete"));
+    REQUIRE(first->executeScript(QStringLiteral("BEGIN EXCLUSIVE;")).hasValue());
+
+    // 一般開啟和升級同時等同一個鎖，不另外花時間
+    std::atomic<bool> plainReturned = false;
+    bool plainOpened = false;
+    std::thread plain([&] {
+        plainOpened = SqliteConnection::open(path).hasValue();
+        plainReturned = true;
+    });
+    bool released = false;
+    std::thread slow([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(6500));
+        // 一般開啟回來之後才放開，電腦很忙時它也不會剛好等到；最多再等 15 秒，時限變長時不會卡住
+        for (int i = 0; i < 150 && !plainReturned; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        released = first->executeScript(QStringLiteral("COMMIT;")).hasValue();
+    });
+    const auto result = migrateDatabase(path);
+    slow.join();
+    plain.join();
+
+    CHECK(released);
+    CHECK_FALSE(plainOpened);
+    INFO((result ? QString() : result.error().message).toStdString());
+    REQUIRE(result.hasValue());
+    CHECK(result.value() == static_cast<int>(builtinMigrations().size()));
+    CHECK(scalar(*openDb(path), QStringLiteral("PRAGMA journal_mode")).toString() ==
+          QStringLiteral("wal"));
+    // 開啟等得久的連線，開好之後的忙碌等待還是 5 秒
+    const auto patient = SqliteConnection::open(path, 60000);
+    REQUIRE(patient.hasValue());
+    CHECK(scalar(*patient.value(), QStringLiteral("PRAGMA busy_timeout")).toInt() == 5000);
+}
+
 TEST_CASE("資料庫：版本比程式新時拒絕開啟，不降級") {
     QTemporaryDir dir(testRoot() + QStringLiteral("/migrate-XXXXXX"));
     REQUIRE(dir.isValid());
@@ -179,6 +224,7 @@ TEST_CASE("資料庫：版本比程式新時拒絕開啟，不降級") {
     const auto result = migrateDatabase(path);
     REQUIRE_FALSE(result.hasValue());
     CHECK(result.error().message.contains(QStringLiteral("v999")));
+    CHECK(result.databaseTooNew());
 }
 
 TEST_CASE("資料庫：升級前的備份只保留最近 3 份") {

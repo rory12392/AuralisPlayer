@@ -5,7 +5,7 @@ import Auralis.Ui
 import Auralis.Pl
 
 // 側欄的播放清單區（畫面規格 S-02 側欄、S-08 側欄項目；US-11 AC-1、3、4）：
-// 標籤「播放清單」＋「新增播放清單」；每個播放清單一列（點了開 playlist 頁）；
+// 標籤「播放清單」＋「新增播放清單」；每個播放清單一列（點了開 playlist 頁），右邊是首數；
 // 新增時那一列直接變成可編輯的名稱（F2 也一樣），Enter 確定、Esc 取消；
 // 右鍵、選單鍵或 Shift+F10 開「播放」（T-55）「重新命名」「刪除播放清單」，Delete 鍵＝刪除（先確認）。
 // 拖放：曲目拖到某一列＝加到那個播放清單；有曲目拖進這一區時，最下方出現
@@ -131,7 +131,7 @@ Item {
                     anchors.fill: parent
                     visible: !row.editing
                     text: row.modelData.name
-                    count: String(row.modelData.count)
+                    count: Number(row.modelData.count).toLocaleString(Qt.locale(), "f", 0)
                     current: Navigator.currentPage === "playlist"
                              && Number(Navigator.params.id) === row.modelData.id
                     dropTarget: drop.containsDrag
@@ -251,8 +251,8 @@ Item {
             }
         }
 
-        // 「匯入播放清單」（S-09，T-51）：開檔對話框，可多選。畫面規格寫在側欄底部，
-        // 但核心的側欄底部沒有給模組的位置，先放在播放清單區的最後
+        // 「匯入播放清單」（S-09，T-51）：開檔對話框，可多選。
+        // 放在播放清單區的最後，側欄最下面只有掃描狀態
         SidebarItem {
             objectName: "importPlaylistItem"
             width: column.width

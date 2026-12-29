@@ -8,6 +8,11 @@
 #include <auralis/audio_source.h>
 
 #include <QByteArray>
+#include <QString>
+
+#include <fcntl.h>
+#include <io.h>
+#include <share.h>
 
 #include <chrono>
 #include <cstring>
@@ -74,6 +79,20 @@ inline bool waitFinished(core::PlaybackEngine& engine, int timeoutMs = 20000) {
     const bool finished = engine.isFinished();
     engine.stop();
     return finished;
+}
+
+/// 把測試剛寫好的音檔寫回硬碟再播，回傳有沒有成功。還沒寫回硬碟的檔案，讀檔、跳轉、關檔會跟著
+/// 硬碟的寫入停住（機械硬碟忙碌時量到 0.2–0.75 秒），4 倍速的緩衝只撐約 0.16 秒，會有假的欠載。
+/// 使用者的音樂檔不是剛寫出來的，所以這是還原真實條件，不是放寬檢查。引擎被硬碟停住就會欠載的弱點
+/// 不由用到它的這兩項測試（CUE、無縫）守，由 T-229 的假音源測試守（P-186）。
+inline bool flushToDisk(const QString& path) {
+    int file = -1;
+    if (_wsopen_s(&file, path.toStdWString().c_str(), _O_RDWR | _O_BINARY, _SH_DENYNO, 0) != 0) {
+        return false;
+    }
+    const bool flushed = _commit(file) == 0;
+    _close(file);
+    return flushed;
 }
 
 /// 測試用的 Capture 設定：4 倍速、記錄 10 秒。

@@ -210,10 +210,15 @@ void PlaylistsController::restoreItems(qint64 id, const QList<PlaylistItem>& rem
 }
 
 bool PlaylistsController::play(qint64 id) {
+    const auto tracks = playableTracks(id);
+    return tracks && playFrom(*tracks, 0);
+}
+
+std::optional<QList<TrackRef>> PlaylistsController::playableTracks(qint64 id) {
     const auto items = m_store.items(id);
     if (!items) {
         reportError(tr("無法讀取播放清單"), items.error());
-        return false;
+        return std::nullopt;
     }
     QList<TrackRef> tracks;
     tracks.reserve(items.value().size());
@@ -223,7 +228,7 @@ bool PlaylistsController::play(qint64 id) {
             tracks.append(item.track);
         }
     }
-    return playFrom(tracks, 0);
+    return tracks;
 }
 
 bool PlaylistsController::playFrom(const QList<TrackRef>& tracks, int index) {

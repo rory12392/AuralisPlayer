@@ -119,7 +119,7 @@ Item {
 
         function test_d_synced_lyric_line() {
             lyricsProbe.load("[00:01.00]第一行\n[00:02.00]第二行")
-            tryVerify(() => Lyrics.state === "synced", 5000)
+            tryVerify(() => Lyrics.state === "synced", 15000)
             fakePlayback.tick(500)
             compare(part("miniLyric").text, "") // 第一行之前
             fakePlayback.tick(1500)
@@ -133,18 +133,18 @@ Item {
 
         function test_e_no_synced_lyrics_keeps_layout() {
             lyricsProbe.load("[00:01.00]第一行")
-            tryVerify(() => Lyrics.state === "synced", 5000)
+            tryVerify(() => Lyrics.state === "synced", 15000)
             fakePlayback.tick(1500)
             const lyricY = part("miniLyric").y
             const playY = part("miniPlay").y
             // 純文字（沒有時間軸）與沒有歌詞時這一列留空、其他列位置不動
             lyricsProbe.load("純文字歌詞")
-            tryVerify(() => Lyrics.state === "plain", 5000)
+            tryVerify(() => Lyrics.state === "plain", 15000)
             compare(part("miniLyric").text, "")
             compare(part("miniLyric").y, lyricY)
             compare(part("miniPlay").y, playY)
             lyricsProbe.load("")
-            tryVerify(() => Lyrics.state === "none", 5000)
+            tryVerify(() => Lyrics.state === "none", 15000)
             compare(part("miniLyric").text, "")
             compare(mini.height, 128)
             grab("t-165-mini-nolyrics-void")

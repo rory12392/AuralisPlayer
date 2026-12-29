@@ -9,7 +9,6 @@ namespace auralis::core {
 
 namespace {
 
-constexpr int kBusyTimeoutMs = 5000;
 constexpr int kRetryIntervalMs = 20;
 
 /// 敘述的 RAII 包裝，確保任何路徑都會 finalize。
@@ -71,7 +70,8 @@ QVariant columnValue(sqlite3_stmt* stmt, int column) {
 
 } // namespace
 
-Result<std::unique_ptr<SqliteConnection>> SqliteConnection::open(const QString& path) {
+Result<std::unique_ptr<SqliteConnection>> SqliteConnection::open(const QString& path,
+                                                                 int openWaitMs) {
     sqlite3* db = nullptr;
     // sqlite3_open_v2 的路徑是 UTF-8；Windows 的 VFS 會轉成寬字元，所以任何 Unicode 路徑都可以
     const int flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX;
@@ -83,7 +83,7 @@ Result<std::unique_ptr<SqliteConnection>> SqliteConnection::open(const QString& 
     sqlite3_extended_result_codes(db, 1);
     sqlite3_busy_timeout(db, kBusyTimeoutMs);
     // 新資料庫第一次切到 WAL 時，另一條連線（例：同時啟動的另一個程式）正在切換的話
-    // SQLite 不經忙碌等待直接回報 locked，所以自己重試到忙碌等待的時限
+    // SQLite 不經忙碌等待直接回報 locked，所以自己重試到 openWaitMs
     QElapsedTimer waited;
     waited.start();
     for (;;) {
@@ -95,7 +95,7 @@ Result<std::unique_ptr<SqliteConnection>> SqliteConnection::open(const QString& 
         }
         const bool busy = (pragmas.error().hresult & 0xff) == SQLITE_BUSY ||
                           (pragmas.error().hresult & 0xff) == SQLITE_LOCKED;
-        if (!busy || waited.elapsed() > kBusyTimeoutMs) {
+        if (!busy || waited.elapsed() > openWaitMs) {
             return pragmas.error();
         }
         QThread::msleep(kRetryIntervalMs);

@@ -8,8 +8,9 @@
 
 namespace auralis::core {
 
-/// 檔案的 SHA-256（小寫十六進位）。
-Result<QByteArray> sha256OfFile(const QString& path);
+/// 檔案的 SHA-256（小寫十六進位）。內容超過 maxBytes 時回錯，最多只讀到 maxBytes 多一點
+/// （檔案在檢查大小之後變大也一樣；P-144）。bytesRead 不是 nullptr 時放實際讀到的位元組數。
+Result<QByteArray> sha256OfFile(const QString& path, qint64 maxBytes, qint64* bytesRead = nullptr);
 
 /// 載入一個外掛 DLL 的結果。
 struct PluginLoadResult {
@@ -30,6 +31,7 @@ struct PluginLoadResult {
 
 /// 驗證並載入外掛 DLL：先用不讓其他程式寫入的方式開檔、算 SHA-256 和 expectedSha256 比對，
 /// 檔案保持開著（比對後到載入前不能被換掉），符合才用 LoadLibraryExW 載入。
+/// 超過 kMaxPluginFileBytes 的 DLL 不讀內容就回 Failed。
 /// 只用絕對路徑，相依的 DLL 只從外掛自己的資料夾與 System32 找（不找目前目錄與 PATH）；
 /// 主程式已載入的 Qt 與 C++ 執行階段會直接沿用。
 /// 只認 ABI 2 的進入點：只匯出 ABI 1 進入點的 DLL 不呼叫任何函式就拒絕（AbiMismatch）。

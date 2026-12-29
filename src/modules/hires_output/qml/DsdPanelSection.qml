@@ -103,7 +103,7 @@ Column {
             text: qsTr("外掛設定")
             onClicked: {
                 Output.panelOpen = false
-                Navigator.open("settings", {"section": "plugins"})
+                Navigator.open("settings", {"section": "plugins", "request": Date.now()})
             }
         }
     }

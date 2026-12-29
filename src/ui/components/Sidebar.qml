@@ -1,7 +1,8 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 
-// 側欄（介面規範 §4）：品牌列、音樂庫的頁面、模組的側欄區塊（例：播放清單區）、設定。
+// 側欄（介面規範 §4，只在音樂分頁）：側欄頁一頁一列、模組的側欄區塊（例：播放清單區），
+// 最下面是掃描狀態（掃描中才出現）。某一頁有同 id 的區塊時由區塊代替那一列（例：音樂庫的四列）。
 Rectangle {
     id: sidebar
 
@@ -14,44 +15,10 @@ Rectangle {
         color: Theme.line
     }
 
-    // 品牌列：程式圖示的標記（介面規範 §7：ink 圓線加琥珀中心點，點的直徑是圓的 40%）＋字樣
-    Item {
-        id: brand
-        anchors { left: parent.left; right: parent.right; top: parent.top }
-        height: Theme.headerHeight
-
-        Rectangle {
-            id: mark
-            anchors.left: parent.left
-            anchors.leftMargin: Theme.space3
-            anchors.verticalCenter: parent.verticalCenter
-            width: Theme.textHeading
-            height: width
-            radius: Theme.radiusFull
-            color: Theme.transparent
-            border.width: Theme.hairline
-            border.color: Theme.ink
-            Rectangle {
-                anchors.centerIn: parent
-                width: Theme.space2
-                height: width
-                radius: Theme.radiusFull
-                color: Theme.amber
-            }
-        }
-        Text {
-            anchors.left: mark.right
-            anchors.leftMargin: Theme.space3
-            anchors.verticalCenter: parent.verticalCenter
-            text: "AURALIS"
-            font: Theme.brand
-            color: Theme.ink
-        }
-    }
-
     Flickable {
         id: pages
-        anchors { left: parent.left; right: parent.right; top: brand.bottom; bottom: settingsItem.top }
+        anchors { left: parent.left; right: parent.right; top: parent.top; bottom: scanArea.top }
+        anchors.topMargin: Theme.space2
         anchors.rightMargin: Theme.hairline
         contentHeight: column.implicitHeight
         clip: true
@@ -63,10 +30,12 @@ Rectangle {
             width: parent.width
 
             Repeater {
-                model: UiRegistry.sidebarPages
+                model: UiRegistry.sidebarPages.filter(
+                           page => !UiRegistry.sidebarSections.some(section => section.id === page.id))
                 delegate: SidebarItem {
                     id: pageItem
                     required property var modelData
+                    objectName: "sidebarPage-" + pageItem.modelData.id
                     width: column.width
                     text: pageItem.modelData.title
                     // 底下的頁（音樂庫的舊分頁 id、專輯詳細頁 library/album）也算選取（S-02 v1.4）
@@ -88,14 +57,26 @@ Rectangle {
         }
     }
 
-    SidebarItem {
-        id: settingsItem
+    // 掃描狀態：其他分頁時顯示在狀態列（ShellStatusBar）
+    Item {
+        id: scanArea
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
         anchors.rightMargin: Theme.hairline
-        visible: UiRegistry.pageIds.indexOf("settings") >= 0
-        height: visible ? Theme.rowHeightCompact : 0
-        text: qsTr("設定")
-        current: Navigator.currentPage === "settings"
-        onClicked: Navigator.open("settings")
+        visible: Library.scanning && !Library.scanDeferred
+        height: visible ? scanStatus.implicitHeight + 2 * Theme.space3 : 0
+
+        Rectangle {
+            anchors { left: parent.left; right: parent.right; top: parent.top }
+            height: Theme.hairline
+            color: Theme.line
+        }
+        ScanStatus {
+            id: scanStatus
+            objectName: "sidebarScanStatus"
+            anchors.left: parent.left
+            anchors.leftMargin: Theme.space3
+            anchors.verticalCenter: parent.verticalCenter
+            availableWidth: scanArea.width - 2 * Theme.space3
+        }
     }
 }

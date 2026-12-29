@@ -64,6 +64,9 @@ void PlaybackServiceImpl::next() {
     const auto current = m_pendingEntry ? m_pendingEntry : m_queue.current();
     const auto target = current ? m_queue.nextAfter(current->id, false) : m_queue.entryAt(0);
     if (target) {
+        if (current) {
+            notifySkipped(stepFrom(current->id, false).skipped);
+        }
         startEntry(target);
     }
 }
@@ -99,7 +102,8 @@ void PlaybackServiceImpl::seek(qint64 positionMs) {
     if (m_state != State::Playing) {
         return;
     }
-    // 不重開裝置的跳轉；下一首已經寫進緩衝（最後約 0.5 秒）時引擎做不到，改成從該位置重開
+    // 不重開裝置的跳轉；下一首已經寫進緩衝（曲目最後、一個解碼超前的長度之內）時引擎做不到，
+    // 改成從該位置重開
     if (m_sourceRate > 0 && m_engine.seek(positionMs * m_sourceRate / 1000)) {
         emit seeked();
         setPosition(positionMs);

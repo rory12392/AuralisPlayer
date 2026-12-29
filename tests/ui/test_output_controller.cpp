@@ -106,6 +106,53 @@ TEST_CASE("AC-04-2（T-49）：DSD 曲目的輸出按鈕寫「DSD64（DoP）／�
     CHECK(output.formatText() == QStringLiteral("96 kHz / 24 bit"));
 }
 
+TEST_CASE("AC-31-2：DSD 重新調變時寫實際送出的倍率，DoP 與原生各一種；切到直通與轉 PCM 照舊") {
+    FakePlaybackService service;
+    service.reset(1, 0);
+    FakeOutputs outputs;
+    OutputController output(service, nullptr, outputs.hooks());
+    QString shown; // 畫面上的字：只有發了 changed 才重讀
+    QObject::connect(&output, &OutputController::changed, &output,
+                     [&] { shown = output.formatText(); });
+    const QString reason = QStringLiteral("DSD64 → PCM 352.8 kHz → DSD256（重新調變）");
+
+    service.setDsd(QStringLiteral("remodulatedDop"));
+    CHECK(shown == QStringLiteral("DSD256（DoP）"));
+    CHECK(output.sourceText() == QStringLiteral("FLAC DSD64"));
+    CHECK(output.processingText() == reason);
+    CHECK(output.accessibleText().contains(QStringLiteral("DSD256（DoP）")));
+
+    service.setDsd(QStringLiteral("remodulatedNative"));
+    CHECK(shown == QStringLiteral("DSD256（原生）"));
+    CHECK(output.processingText() == reason);
+
+    service.setDsd(QStringLiteral("native"));
+    CHECK(shown == QStringLiteral("DSD64（原生）"));
+    CHECK(output.processingText() == QStringLiteral("無"));
+    service.setDsd(QStringLiteral("remodulatedDop"));
+    service.setDsd(QStringLiteral("dop"));
+    CHECK(shown == QStringLiteral("DSD64（DoP）"));
+    service.setDsd(QStringLiteral("remodulatedDop"));
+    service.setDsd(QStringLiteral("pcm"));
+    CHECK(shown == QStringLiteral("DSD64（轉 PCM）"));
+}
+
+TEST_CASE("AC-28-5：PCM 轉 DSD 時照裝置的格式寫：原生寫 DSD 倍率，DoP 寫封包的取樣率") {
+    FakePlaybackService service;
+    FakeOutputs outputs;
+    OutputController output(service, nullptr, outputs.hooks());
+    service.setRateConversion({auralis::RateConversionStatus::State::ToDsd, 44100, 5644800});
+    OutputStatus status;
+    status.backend = QStringLiteral("ASIO");
+    status.sourceFormat = AudioFormat{44100, 16, 16, 2, false, 0};
+    status.deviceFormat = AudioFormat{0, 1, 32, 2, false, 5644800};
+    service.setOutputStatus(status);
+    CHECK(output.formatText() == QStringLiteral("DSD128"));
+    status.deviceFormat = AudioFormat{352800, 24, 32, 2, false, 0};
+    service.setOutputStatus(status);
+    CHECK(output.formatText() == QStringLiteral("352.8 kHz / 24 bit"));
+}
+
 TEST_CASE("AC-02-4：裝置錯誤時狀態改成錯誤與原因，通知列帶「重試」從停下來的位置再播") {
     FakePlaybackService service;
     FakeOutputs outputs;

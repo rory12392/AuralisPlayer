@@ -1,7 +1,9 @@
 #pragma once
 
 #include "modules/module_manager.h"
+#include "platform/playback_system_guard.h"
 #include "plugins/plugin_manager.h"
+#include "settings/low_interference_settings.h"
 
 #include <QByteArray>
 #include <QJsonArray>
@@ -13,6 +15,7 @@
 #include <optional>
 #include <vector>
 
+class QQuickItem;
 class QQuickWindow;
 
 namespace auralis::app {
@@ -34,7 +37,15 @@ struct SelfCheckReport {
     std::optional<QJsonObject> soak;
     /// --bench-albumwall 時才有：封面牆捲動的平均、最低與第 5 百分位 fps（AC-10-2）。
     std::optional<QJsonObject> albumWall;
+    /// --bench-smoothness 時才有：捲動掉幀、按鍵回應、指令面板、啟動與記憶體（AC-37-8）。
+    std::optional<QJsonObject> smoothness;
+    /// 播放時的系統層設定（AC-32-4，lowInterferenceJson）；三項的失敗不放進 errors，不妨礙播放。
+    std::optional<QJsonObject> lowInterference;
 };
+
+/// 照畫面的親子關係找 objectName 是 name 的元件（Loader 載入的不在 QObject 的親子關係裡）；
+/// 找不到時是 nullptr。
+QQuickItem* findItem(QQuickItem* root, const QString& name);
 
 /// 封面牆捲動量測的門檻（AC-10-2：快速捲動 ≥ 50 fps）。
 constexpr double kAlbumWallMinFps = 50.0;
@@ -54,6 +65,11 @@ QString albumWallSummary(const QJsonObject& result);
 /// version、configuration（avcodec_configuration() 原文）、license（avcodec_license()），
 /// 以及從建置設定判斷的 gpl、nonfree、networkDisabled。
 QJsonObject ffmpegBuildInfo();
+
+/// 系統層三項（退出省電節流、防止睡眠、提高優先權）的設定、是否生效，以及當場套用再還原一次的
+/// 結果（works、error）。
+QJsonObject lowInterferenceJson(const core::LowInterferenceSettings& settings,
+                                core::PlaybackSystemGuard& guard);
 
 /// 啟動失敗的模組也算錯誤：自我檢查要讓問題浮出來，即使一般啟動時程式會照常運作。
 void collectModuleErrors(SelfCheckReport& report);

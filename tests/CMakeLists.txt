@@ -38,13 +38,20 @@ add_executable(auralis_core_tests
     core/test_data_dir.cpp
     core/test_hires_deps.cpp
     core/test_job_runner.cpp
+    core/test_job_runner_deferring.cpp
     core/test_module_settings.cpp
     # 輸出監看的讀者按模組收回（M-10 審查修正）
     core/test_module_monitor.cpp
+    # 收模組之前播放先停下來（US-32，T-260）
+    core/test_module_stop_playback.cpp
     core/test_output_settings.cpp
     core/test_result.cpp
     core/test_ui_scale.cpp
     core/test_ui_services.cpp
+    # 上排分頁、指令登記、搜尋提供者（US-37，T-212）
+    core/test_ui_commands.cpp
+    core/test_ui_search.cpp
+    core/test_ui_top_tabs.cpp
     core/audio/engine_helpers.h
     core/audio/fake_wasapi.cpp
     core/audio/fake_wasapi.h
@@ -54,6 +61,9 @@ add_executable(auralis_core_tests
     core/audio/test_dsd_silence.cpp
     core/audio/test_dsd_drain.cpp
     core/audio/test_engine_seek.cpp
+    # 音源從記憶體開啟（US-32，T-255）
+    core/audio/memory_source_helpers.h
+    core/audio/test_ffmpeg_memory.cpp
     core/audio/test_ffmpeg_open_errors.cpp
     core/audio/test_ffmpeg_probe_fallback.cpp
     core/audio/test_ffmpeg_protocol.cpp
@@ -83,6 +93,12 @@ add_executable(auralis_core_tests
     # M-08 審查修正：換格式空窗、接續、轉換器錯誤、跳轉時的處理器歷史
     core/audio/test_rate_converter_errors.cpp
     core/audio/test_rate_converter_switch.cpp
+    # DSD 重新調變（T-223）
+    core/audio/remodulate_fixture.h
+    core/audio/test_remodulate.cpp
+    core/audio/test_remodulate_switch.cpp
+    core/audio/test_remodulate_fallback.cpp
+    core/playback/test_remodulate_service.cpp
     core/audio/test_seek_processors.cpp
     core/audio/test_realtime_rules.cpp
     core/audio/test_ring_buffer.cpp
@@ -93,9 +109,22 @@ add_executable(auralis_core_tests
     core/audio/test_volume_live.cpp
     core/audio/volume_probe.h
     core/audio/test_wasapi_backend.cpp
+    # 緩衝大小可調與狀態跟著聽到的曲目換（US-32，T-221）
+    core/audio/test_decode_ahead.cpp
+    core/audio/test_heard_processors.cpp
+    core/audio/test_heard_status.cpp
+    core/audio/test_large_period.cpp
+    core/audio/test_refill_abort.cpp
+    # 下一首由準備執行緒先開好，硬碟停頓時不斷音（US-32，T-229）
+    core/audio/stall_source.h
+    core/audio/test_next_track_late.cpp
+    core/audio/test_next_track_prepare.cpp
+    core/audio/test_next_track_stall.cpp
+    core/audio/test_wasapi_buffer.cpp
     core/covers/test_cover_image.cpp
     core/covers/test_cover_response.cpp
     core/covers/test_cover_service.cpp
+    core/covers/test_cover_throttle.cpp
     core/library/cue_fixtures.cpp
     core/library/cue_fixtures.h
     core/library/library_fixtures.cpp
@@ -117,21 +146,58 @@ add_executable(auralis_core_tests
     core/library/test_migrations_upgrade.cpp
     core/library/test_module_database_dsp.cpp
     core/library/test_open_paths.cpp
+    core/library/test_scan_deferring.cpp
     core/library/test_scan_links.cpp
     core/library/test_tag_reader.cpp
     core/library/test_text_decoder.cpp
+    # 日誌由自己的執行緒寫檔（US-32，T-259）
+    core/logging/gated_sink.h
+    core/logging/test_log_writer.cpp
+    core/logging/test_logger.cpp
+    core/playback/test_buffering.cpp
+    core/playback/test_buffering_edges.cpp
     core/playback/test_dsd_output_path.cpp
     core/playback/test_dsd_pcm_volume.cpp
+    # 引擎可能在用外掛的訊號（T-216）
+    core/playback/gated_factory.h
+    core/playback/watched_output.h
+    # 記憶體播放（T-222）
+    core/playback/memory_fixture.h
+    core/playback/test_content_cache.cpp
+    core/playback/test_content_cache_key.cpp
+    core/playback/test_memory_fallback.cpp
+    core/playback/test_memory_files.cpp
+    core/playback/test_memory_handover.cpp
+    core/playback/test_memory_playback.cpp
+    core/playback/test_memory_stall.cpp
+    core/playback/test_dsd_to_pcm_line.cpp
+    core/playback/test_engine_in_use.cpp
+    core/playback/next_track_fixture.h
+    core/playback/test_next_track_service.cpp
+    core/playback/test_queue_withdraw.cpp
+    core/playback/test_skip_notice.cpp
     core/playback/test_output_status.cpp
     core/playback/test_play_history.cpp
+    core/playback/test_play_history_listened.cpp
     core/playback/test_play_start.cpp
     core/playback/test_playback_cue.cpp
     core/playback/test_playback_queue.cpp
     core/playback/test_playback_service.cpp
+    # 引擎狀態快照（T-211）：訊號路徑、緩衝水位與這次播放的累計
+    core/playback/snapshot_fixture.h
+    core/playback/test_playback_snapshot_path.cpp
+    core/playback/test_playback_snapshot_level.cpp
+    core/playback/test_playback_snapshot_session.cpp
     core/playback/test_processor_redo_service.cpp
     core/playback/test_rate_converter_service.cpp
     core/playback/test_restart_fade.cpp
+    # 重開前的淡出在背景執行緒做（T-250）
+    core/playback/restart_fixture.h
+    core/playback/test_restart_async.cpp
+    core/playback/test_restart_interrupt.cpp
+    core/playback/test_status_while_opening.cpp
     core/playback/test_stop_release.cpp
+    core/playback/test_underrun_log.cpp
     core/playback/test_volume_service.cpp
     # 外掛管理（T-103）：用下面建的假外掛 DLL
     core/plugins/plugin_fixtures.h
@@ -143,16 +209,53 @@ add_executable(auralis_core_tests
     core/plugins/test_plugin_trust_manage.cpp
     # 第三方外掛的當掉偵測與 PluginRegistry::status（T-177）
     core/plugins/test_plugin_crash.cpp
+    # 登出、一次性模式、檔名大小寫、標誌圖（T-204）
+    core/plugins/test_plugin_startup.cpp
     # 移除外掛不跟進連結、官方 id 不分大小寫（T-188）
     core/plugins/test_plugin_remove_links.cpp
+    # 確認與匯入加固：確認後被改、. 開頭的檔案、大小上限、匯入不跟進連結（T-207）
+    core/plugins/test_plugin_confirm.cpp
+    core/plugins/test_plugin_import_links.cpp
+    # 大小上限的邊界、載入 DLL 的上限、刪當掉標記失敗要再試（T-213）
+    core/plugins/test_plugin_limits.cpp
+    core/plugins/test_plugin_marker_retry.cpp
     # 外掛 SDK（ABI 2 的 C 契約）的結構版面（T-127）
     core/plugins/test_plugin_sdk.cpp
+    # 播放時的系統層設定（AC-32-4，T-219）
+    core/settings/test_low_interference_settings.cpp
+    core/playback/test_playback_activity.cpp
+    core/platform/fake_power_api.h
+    core/platform/test_playback_system_guard.cpp
+    ui/fake_playback_service.h
+    # 波形輪廓（US-37，T-235）
+    core/waveform/waveform_fixtures.cpp
+    core/waveform/waveform_fixtures.h
+    core/waveform/test_waveform_analyzer.cpp
+    core/waveform/test_waveform_cache.cpp
+    core/waveform/test_waveform_measure.cpp
+    core/waveform/test_waveform_service.cpp
+    # DSD 的音源在進階輸出模組：只編讀檔的部分，用真的 DSF／DFF 測輪廓
+    ${PROJECT_SOURCE_DIR}/src/modules/hires_output/dff_parser.cpp
+    ${PROJECT_SOURCE_DIR}/src/modules/hires_output/dsd_file.cpp
+    ${PROJECT_SOURCE_DIR}/src/modules/hires_output/dsd_source.cpp
+    ${PROJECT_SOURCE_DIR}/src/modules/hires_output/dsf_parser.cpp
+    app/test_self_check_low_interference.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/self_check.cpp
     # 主程式的長時間播放欠載檢查（--soak）：判定與 JSON 在核心測試裡直接測
     ${PROJECT_SOURCE_DIR}/src/app/soak.cpp
+    # 命令列的檢查、資料庫開不起來時訊息框的內文與哪些模式要顯示（T-208）
+    app/test_command_line.cpp
+    app/test_startup_error.cpp
+    # 流暢度量測的計算（AC-37-8，T-241）
+    app/test_smoothness_stats.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/smoothness_stats.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/command_line.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/startup_error.cpp
     utf8.manifest
 )
 target_link_libraries(auralis_core_tests PRIVATE auralis_core Catch2::Catch2WithMain Qt6::Test)
-target_include_directories(auralis_core_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_include_directories(auralis_core_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/app
+    ${PROJECT_SOURCE_DIR}/src/modules/hires_output)
 # 封面測試在測試時產生圖檔（QImage），並直接呼叫 image://cover 影像提供者
 target_link_libraries(auralis_core_tests PRIVATE Qt6::Gui Qt6::Quick)
 target_include_directories(auralis_core_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/library)
@@ -172,10 +275,17 @@ if(TARGET auralis::asiosdk)
     target_link_libraries(auralis_core_tests PRIVATE auralis::asiosdk)
 endif()
 target_link_libraries(auralis_core_tests PRIVATE auralis::plugin_sdk)
+# 日誌在 qFatal、exit() 時有沒有寫完：會結束行程，所以由測試另外啟動這一個（T-259）
+add_executable(auralis_logger_probe core/logging/logger_probe.cpp utf8.manifest)
+target_link_libraries(auralis_logger_probe PRIVATE auralis_core)
+add_dependencies(auralis_core_tests auralis_logger_probe)
+target_compile_definitions(auralis_core_tests PRIVATE
+    AURALIS_LOGGER_PROBE="$<TARGET_FILE:auralis_logger_probe>")
 # 假外掛 DLL（T-103；T-136 改 ABI 2）：同一份原始碼建成幾種行為（各模式見 fake_plugin.cpp），
 # 只用外掛 SDK 的 C 介面。OUT 的測試也用（外掛轉接層）
 set(fake_plugin_dir "${CMAKE_CURRENT_BINARY_DIR}/fake_plugins")
-foreach(mode ok throw null error abi abi1 small smallapi fnfail dsp crashinit crashplay)
+foreach(mode ok throw null error abi abi1 small smallapi fnfail dsp crashinit crashplay
+        crashstart holdplay dllsearch)
     add_library(auralis_fake_plugin_${mode} SHARED core/plugins/fake_plugin.cpp)
     target_link_libraries(auralis_fake_plugin_${mode} PRIVATE auralis::plugin_sdk)
     set(fake_abi1 0)
@@ -237,12 +347,62 @@ add_test(NAME app.self_check_plugins
 set(app_tests app.self_check app.self_check_requires_data_dir app.self_check_soak
     app.self_check_soak_dsd app.self_check_soak_fullscreen app.self_check_ffmpeg
     app.collect_sources_dry_run app.self_check_plugins)
+# 自我檢查列出播放時的系統層設定，並用真的系統呼叫當場試（AC-32-4，T-219）
+add_test(NAME app.self_check_low_interference_AC-32-4
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/app/check_self_check_low_interference.py
+            $<TARGET_FILE:AuralisPlayer> "${AURALIS_TEST_TMP}/self-check-low-interference")
+list(APPEND app_tests app.self_check_low_interference_AC-32-4)
 # 第三方外掛在進入點讓程式結束：下一次啟動自動停用它、程式照常（AC-25-3，T-177）
 add_test(NAME app.self_check_plugin_crash
     COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/core/plugins/check_crash_init.py
             $<TARGET_FILE:AuralisPlayer> "${AURALIS_TEST_TMP}/self-check-plugin-crash"
             $<TARGET_FILE:auralis_fake_plugin_crashinit>)
 list(APPEND app_tests app.self_check_plugin_crash)
+# 主程式真的載入假外掛播放（T-204，US-25）：播放中當掉、程式開著時的一次性模式、DLL 的搜尋位置
+add_test(NAME app.plugin_crash_playing
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/core/plugins/check_crash_playing.py
+            $<TARGET_FILE:AuralisPlayer> "${AURALIS_TEST_TMP}/plugin-crash-playing"
+            $<TARGET_FILE:auralis_fake_plugin_crashplay>)
+# 外掛在後端的 start() 裡就當掉：標記要在啟動外掛之前寫好（T-216）
+add_test(NAME app.plugin_crash_start_AC-25-3
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/core/plugins/check_crash_playing.py
+            $<TARGET_FILE:AuralisPlayer> "${AURALIS_TEST_TMP}/plugin-crash-start"
+            $<TARGET_FILE:auralis_fake_plugin_crashstart>)
+add_test(NAME app.plugin_one_shot_observe
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/core/plugins/check_one_shot_observe.py
+            $<TARGET_FILE:AuralisPlayer> "${AURALIS_TEST_TMP}/plugin-one-shot"
+            $<TARGET_FILE:auralis_fake_plugin_holdplay>)
+add_test(NAME app.plugin_dll_search
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/core/plugins/check_dll_search.py
+            $<TARGET_FILE:AuralisPlayer> "${AURALIS_TEST_TMP}/plugin-dll-search"
+            $<TARGET_FILE:auralis_fake_plugin_dllsearch>)
+# 播放中登出（P-132）：對主程式隱藏啟動的視窗送登出訊息，不真的登出
+add_test(NAME app.plugin_session_end
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/core/plugins/check_session_end.py
+            $<TARGET_FILE:AuralisPlayer> "${AURALIS_TEST_TMP}/plugin-session-end"
+            $<TARGET_FILE:auralis_fake_plugin_holdplay>)
+# 主程式播放時套用、播完後還原系統層設定（AC-32-4，T-219）：用同一個假外掛的輸出
+add_test(NAME app.system_guard_playing_AC-32-4
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/app/check_system_guard_playing.py
+            $<TARGET_FILE:AuralisPlayer> "${AURALIS_TEST_TMP}/system-guard-playing"
+            $<TARGET_FILE:auralis_fake_plugin_holdplay>)
+list(APPEND app_tests app.system_guard_playing_AC-32-4)
+# 主程式把記憶體播放的設定與上限交給播放服務（AC-32-1，T-251）：用同一個假外掛的輸出
+add_test(NAME app.memory_playback_AC-32-1
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/app/check_memory_playback.py
+            $<TARGET_FILE:AuralisPlayer> "${AURALIS_TEST_TMP}/memory-playback"
+            $<TARGET_FILE:auralis_fake_plugin_holdplay>)
+list(APPEND app_tests app.memory_playback_AC-32-1)
+# 日誌寫不出去時，關掉後馬上再開一次可以開，登出不會被拖住（US-32，T-259）
+add_test(NAME app.restart_while_logging
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/app/check_restart_while_logging.py
+            $<TARGET_FILE:AuralisPlayer> "${AURALIS_TEST_TMP}/restart-while-logging"
+            $<TARGET_FILE:auralis_fake_plugin_holdplay>)
+# 有秒數上限，不和其他測試同時跑
+set_tests_properties(app.restart_while_logging PROPERTIES RUN_SERIAL TRUE)
+list(APPEND app_tests app.restart_while_logging)
+list(APPEND app_tests app.plugin_crash_playing app.plugin_one_shot_observe app.plugin_dll_search
+    app.plugin_session_end app.plugin_crash_start_AC-25-3)
 if(AURALIS_DEV_BUILD)
     # 開發版沒有資料夾時要拒絕；LOCALAPPDATA 也指到暫存，保護失效時才不會寫進真實資料夾
     add_test(NAME app.dev_build_refuses_without_data_dir COMMAND AuralisPlayer)
@@ -261,11 +421,59 @@ if(AURALIS_DEV_BUILD)
         ${PROJECT_SOURCE_DIR}/src/app/offline_file.cpp
         ${PROJECT_SOURCE_DIR}/src/app/offline_paths.cpp
         ${PROJECT_SOURCE_DIR}/src/app/offline_render.cpp)
+    # 命令列的 --render 只在開發建置認得（command_line.h）
+    target_compile_definitions(auralis_core_tests PRIVATE AURALIS_DEV_BUILD)
     add_test(NAME app.offline_render
         COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/app/check_offline_render.py
                 $<TARGET_FILE:AuralisPlayer> "${AURALIS_TEST_TMP}/offline-render")
     list(APPEND app_tests app.offline_render)
+    # 播放負載量測（AC-32-7，T-225）：假的即時輸出外掛、測試檔產生程式，用主程式跑短的一輪
+    add_library(auralis_realtime_fake_plugin SHARED app/realtime_fake_plugin.cpp)
+    target_link_libraries(auralis_realtime_fake_plugin PRIVATE auralis::plugin_sdk avrt)
+    set_target_properties(auralis_realtime_fake_plugin PROPERTIES
+        OUTPUT_NAME realtime_fake_plugin RUNTIME_OUTPUT_DIRECTORY "${fake_plugin_dir}")
+    add_executable(auralis_playback_bench_signals app/playback_bench_signals.cpp
+        core/audio/signal_writer.cpp ${PROJECT_SOURCE_DIR}/src/app/offline_file.cpp utf8.manifest)
+    target_link_libraries(auralis_playback_bench_signals PRIVATE auralis_core ${FFMPEG_LIBRARIES})
+    target_include_directories(auralis_playback_bench_signals PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        ${PROJECT_SOURCE_DIR}/src/app ${FFMPEG_INCLUDE_DIRS})
+    target_link_directories(auralis_playback_bench_signals PRIVATE ${FFMPEG_LIBRARY_DIRS})
+    add_dependencies(auralis_core_tests auralis_realtime_fake_plugin auralis_playback_bench_signals)
+    add_test(NAME app.playback_bench_AC-32-7
+        COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/app/check_playback_bench.py
+                $<TARGET_FILE:AuralisPlayer> "${AURALIS_TEST_TMP}/playback-bench"
+                $<TARGET_FILE:auralis_realtime_fake_plugin>)
+    # 以實際時間的裝置節奏數欠載，而且自己有負載：不和其他測試同時跑
+    set_tests_properties(app.playback_bench_AC-32-7 PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE)
+    list(APPEND app_tests app.playback_bench_AC-32-7)
 endif()
+# 播放負載量測的工具（AC-32-7，T-225）：負載腳本怎麼結束都清乾淨、每一種不通過的判定、只在開發建置
+add_test(NAME app.playback_load_AC-32-7
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_playback_load.py
+            "${AURALIS_TEST_TMP}/playback-load")
+set_tests_properties(app.playback_load_AC-32-7 PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
+add_test(NAME app.playback_bench_report_AC-32-7
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_playback_bench_report.py)
+add_test(NAME app.playback_bench_dev_only_AC-32-7
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/app/check_playback_bench_dev_only.py
+            $<TARGET_FILE:AuralisPlayer> "${AURALIS_DEV_BUILD}")
+list(APPEND app_tests app.playback_load_AC-32-7 app.playback_bench_report_AC-32-7
+    app.playback_bench_dev_only_AC-32-7)
+if(AURALIS_DEV_UI)
+    target_compile_definitions(auralis_core_tests PRIVATE AURALIS_DEV_UI)
+    # 播放中、一直換曲時結束主程式不當掉（US-32，T-260）：用截圖模式的示範佇列，只有開發建置有
+    add_test(NAME app.exit_while_playing
+        COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/app/check_exit_while_playing.py
+                $<TARGET_FILE:AuralisPlayer> "${AURALIS_TEST_TMP}/exit-while-playing")
+    set_tests_properties(app.exit_while_playing PROPERTIES TIMEOUT 180)
+    list(APPEND app_tests app.exit_while_playing)
+endif()
+# 資料庫版本太新時，一次性模式照舊直接結束、不跳訊息框（跳了會卡到逾時；T-208）
+add_test(NAME app.database_too_new_one_shot
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/app/check_database_too_new.py
+            $<TARGET_FILE:AuralisPlayer> "${AURALIS_TEST_TMP}/database-too-new")
+set_tests_properties(app.database_too_new_one_shot PROPERTIES TIMEOUT 120)
+list(APPEND app_tests app.database_too_new_one_shot)
 set_property(TEST ${app_tests} APPEND PROPERTY LABELS core)
 set_property(TEST ${app_tests} APPEND PROPERTY ENVIRONMENT_MODIFICATION "${AURALIS_TEST_ENV}")
 
@@ -298,14 +506,28 @@ add_executable(auralis_ui_tests
     ui/catch_gui_main.cpp
     ui/fake_outputs.h
     ui/fake_playback_service.h
+    # 指令面板的模型與核心的指令（T-240）
+    ui/palette_probe.h
+    ui/test_core_commands.cpp
+    ui/test_palette_controller.cpp
     ui/test_dialogs.cpp
     ui/test_icon_library.cpp
     ui/test_library_controller.cpp
+    ui/test_low_interference.cpp
+    # 設定、暫緩的時機與狀態文字（T-224）：系統呼叫用核心測試的假 API，10 秒用假時鐘
+    core/platform/fake_power_api.h
+    ui/fake_timers.h
+    ui/test_low_interference_settings.cpp
+    # 記憶體播放的設定與狀態文字（T-251）
+    core/audio/signal_writer.cpp
+    ui/test_memory_playback_settings.cpp
     ui/test_now_playing.cpp
     ui/test_open_files.cpp
     ui/test_output_controller.cpp
     ui/test_queue_drag_query.cpp
     ui/test_queue_model.cpp
+    ui/test_signal_opening.cpp
+    ui/test_signal_status.cpp
     ui/test_single_instance.cpp
     ui/test_theme_controller.cpp
     # 主程式的單一執行個體（AC-11-5）不在函式庫裡，原始檔直接編進來測
@@ -327,11 +549,15 @@ catch_discover_tests(auralis_ui_tests
 
 add_executable(auralis_quick_tests ui/quick_test_main.cpp ui/fake_outputs.h
     ui/fake_playback_service.h ui/frame_probe.h ui/fake_plugins.h ui/ui_scale_probe.h
-    ui/jobs_probe.h ui/window_mode_probe.h)
+    ui/jobs_probe.h ui/window_mode_probe.h ui/signal_probe.h ui/outputs_probe.h
+    ui/palette_probe.h)
 target_link_libraries(auralis_quick_tests PRIVATE auralis_ui auralis_uiplugin Qt6::QuickTest)
 target_compile_definitions(auralis_quick_tests PRIVATE
     AURALIS_TEST_TMP="${AURALIS_TEST_TMP}"
     QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/ui/qml")
+# 低干擾播放的探針（T-224）
+target_sources(auralis_quick_tests PRIVATE ui/low_interference_probe.h
+    core/platform/fake_power_api.h)
 # Qt Quick Test 是視窗程式，ctest 收不到它的標準輸出，失敗時原本什麼訊息都沒有：
 # 結果用 -o 寫到測試暫存的檔案，失敗（含逾時）時由這支腳本印出來，看得到是哪個函式
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/run_quick_tests.cmake" @ONLY CONTENT [==[
@@ -425,6 +651,11 @@ add_test(NAME ui.screenshot_panel_unknown
             "-DARGS=--data-dir|${AURALIS_TEST_TMP}/ui-app-panel-unknown|--screenshot|shell?panel=no-such|--size|960x640|--out|${screenshot_dir}/panel-unknown.png"
             "-DSTDERR_REGEX=沒有這個面板：panel/no-such.*panel/now-playing.*panel/queue"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/ui/expect_failure.cmake")
+# 訊號頁（T-234）：上排分頁的頁面，沒有播放時也截得到
+add_test(NAME ui.screenshot_signal
+    COMMAND AuralisPlayer --data-dir "${AURALIS_TEST_TMP}/ui-app-signal" --screenshot signal
+            --size 960x640 --theme paper --out "${screenshot_dir}/signal.png")
+set_tests_properties(ui.screenshot_signal PROPERTIES PASS_REGULAR_EXPRESSION "截圖：")
 # windows 平台截圖、視窗畫不出來（隱藏啟動，等同螢幕關閉或鎖定）時明確失敗並說明原因，不一直等（P-41）；
 # 視窗隱藏，不會出現在螢幕上
 add_test(NAME ui.screenshot_no_frames
@@ -434,7 +665,7 @@ add_test(NAME ui.screenshot_no_frames
 set_tests_properties(ui.screenshot_no_frames PROPERTIES TIMEOUT 180
     PASS_REGULAR_EXPRESSION "rc=1[^0-9].*截圖等不到畫面")
 set(ui_script_tests ${quick_tests} ui.screenshot_shell ui.page_unknown ui.dev_page ui.dev_page_section
-    ui.command_line_open ui.screenshot_panel ui.screenshot_panel_unknown ui.screenshot_no_frames)
+    ui.screenshot_signal ui.command_line_open ui.screenshot_panel ui.screenshot_panel_unknown ui.screenshot_no_frames)
 set_property(TEST ${ui_script_tests} APPEND PROPERTY LABELS ui)
 set_property(TEST ${ui_script_tests} APPEND PROPERTY ENVIRONMENT_MODIFICATION "${AURALIS_TEST_ENV}")
 
@@ -447,6 +678,8 @@ add_executable(auralis_boundary_tests
     # 模組停止時等自己的背景工作（T-97）：直接用各模組送背景工作的元件與假服務
     boundary/stop_fakes.h
     boundary/test_module_stop.cpp
+    # 模組停下來時收回它登記的上排分頁、指令與搜尋提供者（T-212）
+    boundary/test_module_ui_release.cpp
     utf8.manifest
 )
 target_link_libraries(auralis_boundary_tests PRIVATE auralis_core Catch2::Catch2WithMain)
@@ -633,6 +866,9 @@ set(_auralis_timing_tests
     [=[AC-21-6：經轉換器的曲目，重做要求改成從目前位置重開；拖曳時兩次重開至少隔 0.25 秒]=]
     [=[AC-20-3：從目前位置重開前先淡出再送靜音，切斷點不在有聲音的地方]=]
     [=[AC-23-2：播放中改音量重做緩衝時，讀到的仍是送進裝置的資料（不給收回前的樣本）]=]
+    [=[AC-32-2：裝置緩衝 100 毫秒時，播放中改音量或處理器設定沒有欠載、沒有突跳]=]
+    [=[AC-32-2：裝置緩衝 100 毫秒時重做的內容正確：不錯位、增益連續，拖曳音量也一樣]=]
+    [=[AC-32-6：跳轉、改音量、換格式、換首、曲尾都不會讓最低水位變成假的低點]=]
 )
 set(_auralis_known ${auralis_core_tests_TESTS} ${auralis_ui_tests_TESTS})
 foreach(_auralis_test IN LISTS _auralis_timing_tests)

@@ -1,8 +1,8 @@
 // 第三方外掛的當掉偵測（AC-25-3，T-177）：持久標記與自動停用紀錄。核心內部用。
 // 外掛在主程式行程內執行，當掉時主程式一起結束，所以只能事後歸因：
-// 初始化（載入 DLL、進入點、模組建立物件）前寫標記、完成後刪掉；播放中寫另一個標記、
+// 初始化（載入 DLL、進入點、模組建立物件）前寫標記、完成後刪掉；開始播放前寫另一個標記、
 // 停止或暫停時刪掉。下次啟動看到殘留的標記，就把裡面的外掛記成自動停用。
-// 即時回呼裡不做任何事（標記由 UI 執行緒依播放狀態寫）。
+// 即時回呼裡不做任何事（標記由 UI 執行緒在引擎開始用外掛之前寫、停好之後刪）。
 #pragma once
 
 #include "plugins/plugin_trust.h"
@@ -50,8 +50,12 @@ public:
     /// pluginsDir：<資料夾>\plugins。每個實例有自己的工作階段 id（寫進標記，給日誌）。
     explicit PluginCrashGuard(QString pluginsDir);
 
+    /// 只觀察（recover 前呼叫）：照舊讀自動停用紀錄，但不收殘留標記，之後任何操作都不寫也不刪檔。
+    void setObserveOnly() { m_observeOnly = true; }
+
     /// 啟動時（載入任何外掛前）呼叫一次：殘留的標記轉成自動停用紀錄並刪掉標記，
     /// 回傳這次新記下的（name 是空的；之後 autoDisabled 對到雜湊才算真的停用）。
+    /// 標記刪不掉時（正被別的程式開著）寫警告並記得，之後的 setPlaying 會再刪；endInit 也一樣。
     QList<AutoDisabledPlugin> recover();
     /// id 的自動停用：紀錄的雜湊和 hash 相同時回傳原因；不同時刪掉那一筆（外掛換了檔案）。
     std::optional<PluginCrashKind> autoDisabled(const QString& id, const QByteArray& hash);
@@ -64,6 +68,7 @@ public:
     void beginInit(const QString& phase, const QList<PluginMark>& plugins);
     void endInit();
     /// 播放中標記：plugins 是空的時刪掉標記；已經寫了就不重寫（這次執行載入的外掛不變）。
+    /// 之前沒刪掉的標記也在這時再刪（開始播放、停下來、登出、程式結束前都會呼叫）。
     void setPlaying(const QList<PluginMark>& plugins);
 
     QString initMarkerPath() const;
@@ -81,6 +86,10 @@ private:
     QString m_session;
     QMap<QString, Entry> m_disabled;
     bool m_playingWritten = false;
+    /// 該刪但還沒刪掉的初始化標記；上次執行留下、還沒刪掉的播放中標記。
+    bool m_initLeft = false;
+    bool m_playingLeft = false;
+    bool m_observeOnly = false;
 };
 
 } // namespace auralis::core

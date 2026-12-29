@@ -30,6 +30,11 @@ struct FakeDevice {
     /// 非 0 時第一次獨占 Initialize 回傳 BUFFER_SIZE_NOT_ALIGNED，GetBufferSize 給這個框數。
     UINT32 alignedFrames = 0;
     bool alignmentReported = false;
+    /// 獨占的最小週期（100 奈秒）；預設週期固定 10 毫秒。
+    REFERENCE_TIME minimumPeriod = 30000;
+    /// 有設定時，獨占 Initialize 以要求的週期問它：回傳非 S_OK 就是那個錯誤
+    /// （BUFFER_SIZE_NOT_ALIGNED 時 GetBufferSize 給 alignedFrames）。
+    std::function<HRESULT(REFERENCE_TIME)> periodResult;
     /// 送出這麼多個緩衝後拔除裝置（-1 表示不會）。
     int unplugAfterBuffers = -1;
     /// 每幾毫秒發一次裝置事件。
@@ -42,6 +47,12 @@ struct FakeDevice {
     std::vector<DWORD> flags;
     std::vector<REFERENCE_TIME> periods;
     int activations = 0;
+    /// 開啟到啟動之間的呼叫，依順序（含會影響結果的參數）。
+    std::vector<QString> calls;
+    void record(QString call) {
+        const std::lock_guard lock(mutex);
+        calls.push_back(std::move(call));
+    }
     /// ReleaseBuffer 送出的位元組（預先配好，音訊執行緒不配置）。
     std::vector<std::byte> written = std::vector<std::byte>(64 * 1024 * 1024);
     std::atomic<std::size_t> writtenBytes{0};

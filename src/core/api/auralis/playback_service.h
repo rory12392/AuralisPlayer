@@ -1,5 +1,6 @@
 #pragma once
 
+#include <auralis/playback_snapshot.h>
 #include <auralis/rate_converter.h>
 #include <auralis/services.h>
 
@@ -100,7 +101,8 @@ public:
     virtual int volume() const = 0;
     /// 設定音量（超出 0–100 的值取到範圍內）。100 時不處理訊號（位元完美）；其他值時輸出狀態
     /// 變成非位元完美，原因多一項「音量 n%」。百分比對應的增益是三次曲線 (n/100)³，0 是靜音。
-    /// 播放中立即生效（約 0.1 秒多聽得到），增益平滑過渡，不重開裝置。
+    /// 播放中立即生效（約 0.1 秒多聽得到；裝置緩衝 100 毫秒時約 0.2–0.3 秒），增益平滑過渡，
+    /// 不重開裝置。
     /// volumeAvailable() 為 false 時照樣記下，等能調的曲目才作用。
     Q_INVOKABLE virtual void setVolume(int percent) = 0;
     /// 目前能不能調音量：DoP 與原生 DSD 直通播放中是 false（位元流不能乘上增益）；
@@ -113,9 +115,17 @@ public:
 
     /// 正在播的曲目有沒有經取樣率轉換器（ProcessorChain::setRateConverter）、沒經的原因，
     /// 以及來源與實際送到裝置的取樣率（設定頁與輸出面板的升頻狀態行）。停止時是 Off，
-    /// 暫停時保留這首的狀態。處理說明「升頻 44.1 → 352.8 kHz」另外列在 outputStatus().reasons
-    /// （處理器之後、音量之前）。
+    /// 暫停時與換首的開檔途中保留之前的狀態。
+    /// 處理說明「升頻 44.1 → 352.8 kHz」另外列在 outputStatus().reasons（處理器之後、音量之前）。
     virtual RateConversionStatus rateConversion() const { return {}; }
+
+    // ---- 狀態快照（US-37、US-32） ----
+
+    /// 引擎目前的狀態：訊號路徑六段、緩衝水位、這次播放的欠載與時間。訊號頁、輸出面板、設定頁
+    /// 共用這一份。停止時全部是「不知道」；暫停中與換首、重開裝置的空檔回傳最後的值。
+    /// 沒有對應的訊號：要即時顯示的一方自己定時讀（QML 用單例 SignalStatus）。只能在 UI
+    /// 執行緒呼叫。
+    virtual PlaybackSnapshot snapshot() const { return {}; }
 
 signals:
     /// 正在聽的曲目換了（自動接續、跳到別首、重複單曲重播）；讀 currentEntry()。
@@ -139,6 +149,8 @@ signals:
     /// 能不能調音量改變時（開始或離開 DSD 直通）；原因讀 volumeUnavailableReason()。
     void volumeAvailableChanged(bool available);
     /// 開不了某一首、已跳到下一首（AC-01-3）。reason 是給使用者看的原因。
+    /// 真的越過它時才發：提早準備下一首時就發現開不了的，等換曲或播到佇列結束才發，每次跳過只發
+    /// 一次；佇列裡的 unplayable 則馬上標（queueChanged）。
     void trackSkipped(const auralis::TrackRef& track, const QString& reason);
     /// rateConversion() 改變時（換曲、開始、停止、轉換器設定改變）。
     void rateConversionChanged(const auralis::RateConversionStatus& status);

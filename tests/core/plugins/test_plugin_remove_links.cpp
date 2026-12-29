@@ -283,7 +283,7 @@ TEST_CASE("AC-25-1：手寫確認紀錄的官方 id 大小寫變體不載入、D
     CHECK(status->reason.contains(QStringLiteral("只差大小寫")));
     CHECK(registry.loaded(PluginType::Output).isEmpty());
     CHECK(GetModuleHandleW(L"case-variant.dll") == nullptr);
-    const auto reconfirmed = manager.reconfirmPlugin(id);
+    const auto reconfirmed = manager.reconfirmPlugin(fixture.confirmation(id));
     REQUIRE_FALSE(reconfirmed.hasValue());
     CHECK(reconfirmed.error().message.contains(QStringLiteral("只差大小寫")));
 }

@@ -238,6 +238,81 @@ public:
         m_output = status;
         emit outputStatusChanged(status);
     }
+    /// 狀態快照：測試直接設定內容；snapshotReads 是被讀了幾次（T-211）。
+    PlaybackSnapshot snapshot() const override {
+        ++snapshotReads;
+        return snapshotValue;
+    }
+    PlaybackSnapshot snapshotValue;
+    /// 升頻狀態：測試直接設定（T-234）。
+    RateConversionStatus rateConversion() const override { return rateConversionValue; }
+    RateConversionStatus rateConversionValue;
+    void setRateConversion(const RateConversionStatus& status) {
+        if (!(status == rateConversionValue)) {
+            rateConversionValue = status;
+            emit rateConversionChanged(status);
+        }
+    }
+    /// 正在播一首 DSD64（T-257）：route 是 "dop"、"native"、"pcm"（轉 PCM 176.4 kHz），或重新調變成
+    /// DSD256 的 "remodulatedDop"、"remodulatedNative"。輸出狀態、轉換狀態、快照的路徑與原因一起
+    /// 設定；通知的順序和真的服務相同：先輸出狀態，再轉換狀態。
+    Q_INVOKABLE void setDsd(const QString& route, const QStringList& processors = {}) {
+        const bool remodulated = route.startsWith(QLatin1String("remodulated"));
+        const bool native = route.endsWith(QLatin1String("native"), Qt::CaseInsensitive);
+        const bool toPcm = route == QLatin1String("pcm");
+        const AudioFormat source{0, 1, 32, 2, false, 2822400};
+        const AudioFormat sent{0, 1, 32, 2, false, remodulated ? 11289600u : 2822400u};
+        const AudioFormat pcm{remodulated ? 352800u : 176400u, 32, 32, 2, true, 0};
+        const QString toPcmText = QStringLiteral("DSD 轉 PCM");
+
+        OutputStatus status;
+        status.backend = native ? QStringLiteral("ASIO") : QStringLiteral("WASAPI 獨占");
+        status.sourceFormat = source;
+        status.deviceFormat =
+            native ? sent : AudioFormat{toPcm ? 176400u : sent.dsdRate / 16, 24, 32, 2};
+        if (remodulated) {
+            status.reasons = {QStringLiteral("DSD64 → PCM 352.8 kHz → DSD256（重新調變）")};
+        } else if (toPcm) {
+            status.reasons = {toPcmText};
+        }
+        status.reasons += processors;
+        status.bitPerfect = status.reasons.isEmpty();
+
+        const bool decoded = remodulated || toPcm;
+        const AudioFormat middle = decoded ? pcm : source;
+        auto& path = snapshotValue.path;
+        path[PlaybackSnapshot::Source] = {false, source, {}};
+        path[PlaybackSnapshot::Decode] = {!decoded, middle, decoded ? toPcmText : QString()};
+        path[PlaybackSnapshot::Dsp] = {processors.isEmpty(), middle,
+                                       processors.join(QStringLiteral("、"))};
+        path[PlaybackSnapshot::RateConversion] = {true, middle, {}};
+        path[PlaybackSnapshot::Modulation] = {!remodulated, remodulated ? sent : middle,
+                                              remodulated ? QStringLiteral("DSD256") : QString()};
+        path[PlaybackSnapshot::Output] = {false, status.deviceFormat, status.backend};
+        snapshotValue.processors = processors;
+        snapshotValue.reasons = status.reasons;
+        snapshotValue.bitPerfect = status.bitPerfect;
+
+        RateConversionStatus rate;
+        rate.state = remodulated ? RateConversionStatus::State::DsdRemodulated
+                                 : RateConversionStatus::State::Dsd;
+        rate.sourceRate = source.dsdRate;
+        rate.outputRate = remodulated                    ? sent.dsdRate
+                          : status.deviceFormat.rate > 0 ? status.deviceFormat.rate
+                                                         : status.deviceFormat.dsdRate;
+        rate.intermediateRate = remodulated ? pcm.rate : 0;
+        setOutputStatus(status);
+        setRateConversion(rate);
+    }
+    mutable int snapshotReads = 0;
+    /// 給 QML 測試：快照的緩衝欄位（-1 是不知道），以及快照被讀了幾次（設定頁右欄，T-233）。
+    Q_INVOKABLE void setBuffers(double fullMs, double deviceMs, bool fellBack) {
+        snapshotValue.bufferFullMs = fullMs;
+        snapshotValue.deviceBufferMs = deviceMs;
+        snapshotValue.deviceBufferFellBack = fellBack;
+    }
+    Q_INVOKABLE int readCount() const { return snapshotReads; }
+
     /// 模擬開不了某一首（AC-01-3）。
     Q_INVOKABLE void skip(const QString& path, const QString& reason) {
         emit trackSkipped(TrackRef{path, 0}, reason);

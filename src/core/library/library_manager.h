@@ -30,10 +30,14 @@ class LibraryManager : public QObject {
     Q_PROPERTY(QStringList folders READ folders NOTIFY foldersChanged)
     Q_PROPERTY(bool scanning READ isScanning NOTIFY scanningChanged)
     Q_PROPERTY(int totalCount READ totalCount NOTIFY progressChanged)
+    Q_PROPERTY(bool scanDeferred READ scanDeferred NOTIFY scanDeferredChanged)
 
 public:
     enum class AddResult { Added, AlreadyAdded, Overlaps, NotFound };
     Q_ENUM(AddResult)
+    /// 誰要求的掃描：自動的（啟動檢查、資料夾有變）在播放中可以暫緩，使用者的不行（AC-32-3）。
+    enum class ScanTrigger { User, Automatic };
+    Q_ENUM(ScanTrigger)
 
     /// databasePath 是核心服務的欄位（第一次使用時才讀），要活得比這個物件久。
     /// 刻意晚綁定：CoreServices 先建構、主程式之後才設 databasePath，所以存參考；
@@ -52,6 +56,8 @@ public:
     /// 進行中那件工作的已掃描數與總數；總數在列舉完之前是 0。
     int scannedCount() const { return m_scanned; }
     int totalCount() const { return m_total; }
+    /// 進行中的那件工作正被暫緩（還沒開始或停在檢查點）；這時 isScanning() 仍是 true。
+    bool scanDeferred() const;
     /// 最近一次完成的掃描；還沒掃描過時 id 為 0。
     ScanReport lastReport();
     /// 給 QML：id、startedAt、finishedAt、scanned、added、updated、removed、failed、cancelled、
@@ -63,7 +69,9 @@ public:
     /// 從音樂庫移除（不動磁碟上的檔案）；正在掃描它時先取消。
     Q_INVOKABLE void removeFolder(const QString& path);
     /// 增量掃描：path 為空時掃全部音樂資料夾，否則只掃 path 所屬的那一個。
-    Q_INVOKABLE void rescan(const QString& path = {});
+    /// 使用者的先做；同一個資料夾已有自動的在排隊時改成使用者的，不重複排。
+    Q_INVOKABLE void rescan(const QString& path = {},
+                            auralis::core::LibraryManager::ScanTrigger trigger = ScanTrigger::User);
     /// 取消進行中的掃描（已寫入的保留）與佇列中的掃描。
     Q_INVOKABLE void cancelScan();
     /// 背景補值（資料庫升級 0002 前就在的曲目的位元率與加入時間，AC-10-5）：另一個 JobRunner
@@ -76,6 +84,7 @@ signals:
     void foldersChanged();
     void scanningChanged();
     void progressChanged();
+    void scanDeferredChanged();
     void lastReportChanged();
     /// 一件工作因資料庫錯誤失敗（細節已寫日誌）。
     void operationFailed(const QString& error);
@@ -85,11 +94,16 @@ private:
         enum class Kind { Add, Scan, Remove };
         Kind kind = Kind::Scan;
         QString path; ///< Scan 時空字串表示全部
+        ScanTrigger trigger = ScanTrigger::User;
     };
     struct JobState;
 
     void ensureLoaded();
     void startNext();
+    /// 取消進行中的那件工作；停在檢查點的也會醒來。
+    void cancelCurrent();
+    /// 使用者有新的要求：進行中的自動工作不再暫緩，不讓使用者的卡在它後面。
+    void promoteCurrent();
     void onJobFinished(quint64 id, bool failed, const QString& error);
     void setProgress(int scanned, int total);
 

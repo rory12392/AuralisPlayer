@@ -21,13 +21,22 @@ HANDLE handleOf(void* pipe) {
     return static_cast<HANDLE>(pipe);
 }
 
-} // namespace
-
-SingleInstance::SingleInstance(const QString& key) {
-    // 管道名稱用資料夾比對鍵的雜湊：路徑本身可能很長、含管道名稱不能用的字元
+/// 管道名稱用資料夾比對鍵的雜湊：路徑本身可能很長、含管道名稱不能用的字元。
+std::wstring pipeName(const QString& key) {
     const QByteArray digest =
         QCryptographicHash::hash(pathKey(key).toUtf8(), QCryptographicHash::Sha1).toHex().left(20);
-    m_name = L"\\\\.\\pipe\\AuralisPlayer-" + QString::fromLatin1(digest).toStdWString();
+    return L"\\\\.\\pipe\\AuralisPlayer-" + QString::fromLatin1(digest).toStdWString();
+}
+
+} // namespace
+
+bool SingleInstance::hasPrimary(const QString& key) {
+    // 只看管道在不在；主要的執行個體還沒開始接收或正在忙時等不到（逾時），也算有。
+    // 等待時間不能給 0（那是管道的預設等待時間）
+    return WaitNamedPipeW(pipeName(key).c_str(), 1) || GetLastError() != ERROR_FILE_NOT_FOUND;
+}
+
+SingleInstance::SingleInstance(const QString& key) : m_name(pipeName(key)) {
     // FIRST_PIPE_INSTANCE：已有同名管道時失敗，誰是主要的執行個體由這一步一次決定（沒有競爭）。
     // 只收本機連線；只開放對方寫入（INBOUND）
     HANDLE pipe = CreateNamedPipeW(

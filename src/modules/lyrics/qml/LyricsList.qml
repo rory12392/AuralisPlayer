@@ -14,14 +14,16 @@ ListView {
     property int activeLine: -1
     // false：純文字歌詞，不高亮、不置中、點了不跳
     property bool synced: true
-    property font activeFont: Theme.heading
-    property font lineFont: Theme.body
+    property font activeFont: Theme.lyricActive
+    property font lineFont: Theme.bodyMedium
     property color activeColor: Theme.ink
     property color lineColor: Theme.inkMuted
     property real anchorRatio: 0.4
     property int resumeDelay: 3000
     // false 時捲軸一律不顯示（全螢幕的控制列隱藏時）
     property bool scrollBarAllowed: true
+    // true 時捲動與捲軸的淡入淡出直接到位（全螢幕在播放中暫緩時給，AC-32-3；歌詞面板不給）
+    property bool instantMotion: false
     // 自動置中中（沒有被使用者的捲動暫停）
     readonly property bool following: !pauseTimer.running
 
@@ -38,12 +40,13 @@ ListView {
             const saved = list.contentY
             list.positionViewAtIndex(list.activeLine, ListView.Beginning)
             const item = list.itemAtIndex(list.activeLine)
-            target = list.contentY + (item ? item.height / 2 : 0) - list.height * list.anchorRatio
+            // 用那一行自己的位置：接近清單尾端時 contentY 會停在底部，不是那一行的上緣
+            target = (item ? item.y + item.height / 2 : list.contentY) - list.height * list.anchorRatio
             list.contentY = saved
         }
         const bottom = Math.max(list.originY, list.originY + list.contentHeight - list.height)
         target = Math.max(list.originY, Math.min(bottom, target))
-        if (animated && Theme.motionPanel > 0 && list.visible) {
+        if (animated && !list.instantMotion && Theme.motionPanel > 0 && list.visible) {
             scrollAnim.from = list.contentY
             scrollAnim.to = target
             scrollAnim.start()
@@ -74,7 +77,11 @@ ListView {
         // 隱藏時不接受輸入：否則看不見的捲軸會攔下右緣的點擊與拖曳（M-05 審查修正第 2 輪）
         interactive: shown
         Behavior on opacity {
-            NumberAnimation { duration: Theme.motionState }
+            enabled: !list.instantMotion
+            NumberAnimation {
+                duration: Theme.motionState
+                easing.bezierCurve: Theme.easeStandard
+            }
         }
         onPressedChanged: if (pressed) list.userScrolled()
     }
@@ -160,6 +167,8 @@ ListView {
     onMovementStarted: list.userScrolled()
     onActiveLineChanged: if (list.following) list.center(true)
     onHeightChanged: if (list.following) list.center(false)
+    // 捲到一半時開始限制：直接到目標位置
+    onInstantMotionChanged: if (list.instantMotion) scrollAnim.complete()
     onLinesChanged: {
         // 換歌：清掉暫停，等清單重建後從頭對齊
         pauseTimer.stop()
@@ -171,7 +180,7 @@ ListView {
         target: list
         property: "contentY"
         duration: Theme.motionPanel
-        easing.type: Easing.InOutQuad
+        easing.bezierCurve: Theme.easeStandard
     }
     Timer {
         id: pauseTimer

@@ -88,6 +88,8 @@ public:
 
     /// 整個音樂庫的專輯（不看篩選、沒排序），給藝人頁（T-23）分組。
     const QList<AlbumEntry>& allAlbums() const { return m_all; }
+    /// 整個音樂庫的曲目數，含沒有專輯的（側欄的數量用）。
+    int trackTotal() const { return m_trackTotal; }
     AlbumSort sortValue() const { return m_sort; }
 
     /// 模組停止時：丟掉排隊中的讀取、等正在讀的結束。之後不再更新。
@@ -105,7 +107,8 @@ signals:
     void libraryChanged();
 
 private:
-    void onLoaded(quint64 generation, QList<AlbumEntry> albums, const QString& error);
+    void onLoaded(quint64 generation, QList<AlbumEntry> albums, int trackTotal,
+                  const QString& error);
     /// 依目前的篩選與排序重排 m_all 交給模型。
     void apply();
     void onCriteriaChanged();
@@ -117,6 +120,7 @@ private:
     ModuleSettings* m_settings;
     AlbumsModel m_model;
     QList<AlbumEntry> m_all;
+    int m_trackTotal = 0;
     SearchCriteria m_filter; ///< 上次套用的篩選（text 一律空白）
     QString m_view;
     AlbumSort m_sort = AlbumSort::Added;

@@ -91,7 +91,8 @@ void VisualizerView::updateReading() {
     }
     m_reading = reading;
     if (reading) {
-        // 登記後約 0.5 秒才有第一段資料（核心的解碼超前），這段時間是空的畫面
+        // 播放中才登記時，要等約一個環形緩衝送完才有第一段資料（預設約 0.7 秒，解碼超前調到最大時
+        // 最久約 3 秒），這段時間是空的畫面
         m_monitor->addReader();
     } else {
         if (m_monitor) {

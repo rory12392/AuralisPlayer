@@ -84,6 +84,9 @@ Item {
 
         function test_keyboard_selection_and_status() {
             focusList()
+            // 首數只在篩選列，狀態列不重複（T-243）
+            compare(findChild(tracksPage, "filterCount").text, "16 首")
+            compare(tracksPage.statusText ?? "", "")
             compare(tracksPage.statusTextLeft, "")
             keyClick(Qt.Key_Down)
             compare(list.selection.count, 1)
@@ -134,6 +137,7 @@ Item {
         }
 
         function test_menu_key_and_go_to_album() {
+            pageProbe.addLibraryPages()
             const view = focusList()
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Down)
@@ -152,6 +156,24 @@ Item {
             menu.close()
             compare(Navigator.currentPage, "library/album")
             compare(Number(Navigator.params.albumId), 1)
+
+            // 「前往藝人」每次帶不同的 request，再按一次同一位也是新的一次（T-205）
+            const requests = []
+            for (let i = 0; i < 2; ++i) {
+                tryVerify(() => !menu.visible)
+                view.forceActiveFocus()
+                keyClick(Qt.Key_Menu)
+                tryVerify(() => menu.opened)
+                root.itemByText(menu, "前往藝人").triggered()
+                menu.close()
+                compare(Navigator.currentPage, "library")
+                compare(Navigator.params.artist, "藝人 1")
+                verify(Navigator.params.request !== undefined)
+                requests.push(Navigator.params.request)
+                wait(5)
+            }
+            verify(requests[0] !== requests[1])
+            tryVerify(() => !menu.visible)
 
             // 兩首時「前往」不能用
             view.forceActiveFocus()

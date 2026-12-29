@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFileInfo>
 
+#include <cstring>
 #include <string>
 
 #ifndef NOMINMAX
@@ -65,13 +66,25 @@ Result<std::unique_ptr<DsdFile>> DsdFile::open(const QString& path) {
     return std::unique_ptr<DsdFile>(new DsdFile(handle, size.QuadPart));
 }
 
+std::unique_ptr<DsdFile> DsdFile::fromContent(std::shared_ptr<const FileContent> content) {
+    return std::unique_ptr<DsdFile>(new DsdFile(std::move(content)));
+}
+
 DsdFile::~DsdFile() {
-    CloseHandle(m_handle);
+    if (m_handle != nullptr) {
+        CloseHandle(m_handle);
+    }
 }
 
 bool DsdFile::readAt(qint64 offset, void* dest, qint64 length) noexcept {
     if (offset < 0 || length < 0 || offset > m_size || length > m_size - offset) {
         return false;
+    }
+    if (m_content) {
+        if (length > 0) {
+            std::memcpy(dest, m_content->data() + offset, static_cast<size_t>(length));
+        }
+        return true;
     }
     auto* out = static_cast<char*>(dest);
     while (length > 0) {

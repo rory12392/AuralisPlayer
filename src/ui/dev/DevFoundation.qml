@@ -1,7 +1,8 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 
-// 元件展示頁「基礎」：色彩 token、字型 token（中英日混排，用來看字型退回順序）、圖示（介面規範 §6.2）。
+// 元件展示頁「基礎」：色彩 token、字型 token（中英日混排，用來看字型退回順序）、尺寸與動畫 token、
+// 圖示（介面規範 §6.2）。
 Column {
     id: section
 
@@ -9,15 +10,26 @@ Column {
     readonly property var colorTokens: [
         { name: "bg", value: Theme.bg }, { name: "surface", value: Theme.surface },
         { name: "surfaceRaised", value: Theme.surfaceRaised }, { name: "line", value: Theme.line },
-        { name: "lineStrong", value: Theme.lineStrong }, { name: "ink", value: Theme.ink },
-        { name: "inkMuted", value: Theme.inkMuted }, { name: "inkFaint", value: Theme.inkFaint },
-        { name: "amber", value: Theme.amber }, { name: "signal", value: Theme.signal }
+        { name: "lineFaint", value: Theme.lineFaint }, { name: "lineStrong", value: Theme.lineStrong },
+        { name: "ink", value: Theme.ink }, { name: "inkMuted", value: Theme.inkMuted },
+        { name: "inkFaint", value: Theme.inkFaint }, { name: "amber", value: Theme.amber },
+        { name: "signal", value: Theme.signal }
     ]
     readonly property var fontTokens: [
         { name: "title", font: Theme.title }, { name: "heading", font: Theme.heading },
-        { name: "body", font: Theme.body }, { name: "bodyMedium", font: Theme.bodyMedium },
-        { name: "small", font: Theme.small }, { name: "label", font: Theme.label },
-        { name: "monoReadout", font: Theme.monoReadout }, { name: "monoSmall", font: Theme.monoSmall }
+        { name: "monoReadout", font: Theme.monoReadout }, { name: "brand", font: Theme.brand },
+        { name: "display", font: Theme.display }, { name: "lyric", font: Theme.lyric },
+        { name: "lyricActive", font: Theme.lyricActive }, { name: "body", font: Theme.body },
+        { name: "bodyMedium", font: Theme.bodyMedium }, { name: "small", font: Theme.small },
+        { name: "label", font: Theme.label }, { name: "monoSmall", font: Theme.monoSmall }
+    ]
+    readonly property var valueTokens: [
+        { name: "headerHeight", value: Theme.headerHeight }, { name: "barHeight", value: Theme.barHeight },
+        { name: "sidebarWidth", value: Theme.sidebarWidth }, { name: "panelWidth", value: Theme.panelWidth },
+        { name: "rowHeight", value: Theme.rowHeight }, { name: "rowHeightCompact", value: Theme.rowHeightCompact },
+        { name: "controlHeight", value: Theme.controlHeight }, { name: "motionState", value: Theme.motionState },
+        { name: "motionPanel", value: Theme.motionPanel }, { name: "motionEnter", value: Theme.motionEnter },
+        { name: "motionTint", value: Theme.motionTint }, { name: "easeStandard", value: Theme.easeStandard.join(", ") }
     ]
 
     spacing: Theme.space6
@@ -49,7 +61,7 @@ Column {
 
     Panel {
         width: section.width
-        title: qsTr("字型（英數是 Jost／IBM Plex Mono，中日文退回系統字型）")
+        title: qsTr("字型（標題 Michroma，小標與數值 JetBrains Mono，內文與中日文是系統字型）")
         Column {
             width: parent.width
             spacing: Theme.space2
@@ -73,6 +85,24 @@ Column {
                         color: Theme.ink
                         elide: Text.ElideRight
                     }
+                }
+            }
+        }
+    }
+
+    Panel {
+        width: section.width
+        title: qsTr("尺寸與動畫")
+        Flow {
+            width: parent.width
+            spacing: Theme.space6
+            Repeater {
+                model: section.valueTokens
+                delegate: Text {
+                    required property var modelData
+                    text: modelData.name + " " + modelData.value
+                    font: Theme.monoSmall
+                    color: Theme.inkMuted
                 }
             }
         }

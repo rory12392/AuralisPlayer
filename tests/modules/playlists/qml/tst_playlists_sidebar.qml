@@ -185,6 +185,54 @@ Item {
             keyClick(Qt.Key_Escape)
         }
 
+        // T-237（AC-37-1）：各列右邊是首數，新增、加入、移除、復原、匯入後跟著變；空的顯示 0
+        function test_counts_follow_changes() {
+            const id = Playlists.createPlaylist()
+            verify(Playlists.rename(id, "通勤"))
+            compare(rowOf(id).sidebarItem.count, "0")
+            const json = TrackDragCodec.encode([{ path: "D:/音樂/a.flac", subsong: 0 },
+                                                { path: "D:/音樂/b.flac", subsong: 0 }], "", 2)
+            verify(Playlists.addTracks(id, json))
+            compare(rowOf(id).sidebarItem.count, "2")
+            PlaylistTracks.playlistId = 0
+            PlaylistTracks.playlistId = id
+            tryVerify(() => PlaylistTracks.status === "ready" && PlaylistTracks.count === 2)
+            PlaylistTracks.select(0)
+            verify(PlaylistTracks.removeSelected())
+            compare(rowOf(id).sidebarItem.count, "1")
+            coreNotifier.triggerAction(coreNotifier.current.id)
+            compare(rowOf(id).sidebarItem.count, "2")
+
+            PlaylistImport.importFiles([plProbe.writePlaylist("首數.m3u8",
+                "#EXTM3U\nD:\\不存在\\1.flac\nD:\\不存在\\2.flac\nD:\\不存在\\3.flac\n")])
+            tryVerify(() => playlistNamed("首數") !== null)
+            compare(rowOf(playlistNamed("首數").id).sidebarItem.count, "3")
+            // 找不到檔案的結果對話框會擋住後面的測試：關掉
+            const dialog = findChild(section, "playlistImportDialog")
+            tryVerify(() => dialog.opened)
+            dialog.close()
+            tryVerify(() => !dialog.visible)
+        }
+
+        // T-237：四位數的首數有千分位，名稱很長時省略、不和首數重疊
+        function test_long_name_and_large_count() {
+            const names = []
+            for (let i = 0; i < 1234; ++i)
+                names.push("t" + i)
+            const id = plProbe.makePlaylist("一個名稱非常非常長、側欄一定放不下的播放清單", names)
+            const item = rowOf(id).sidebarItem
+            compare(item.count, Number(1234).toLocaleString(Qt.locale(), "f", 0))
+            verify(item.count.length === 5)
+            waitForRendering(item)
+            const name = item.contentItem.children[0]
+            const count = item.contentItem.children[1]
+            compare(name.text, item.text)
+            compare(count.text, item.count)
+            verify(name.truncated)
+            verify(name.x + name.width < count.x)
+            verify(count.x + count.width <= item.contentItem.width)
+        }
+
         function test_track_menu_add_to_playlist_by_keyboard() {
             const first = Playlists.createPlaylist()
             verify(Playlists.rename(first, "通勤"))

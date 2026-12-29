@@ -102,7 +102,7 @@ T.Button {
                       : Theme.lineStrong
 
         Behavior on color {
-            ColorAnimation { duration: Theme.motionState; easing.type: Easing.InOutQuad }
+            ColorAnimation { duration: Theme.motionState; easing.bezierCurve: Theme.easeStandard }
         }
 
         FocusFrame {

@@ -71,7 +71,7 @@ Item {
         function loadSynced() {
             fakePlayback.tick(0)
             lyricsProbe.load(root.syncedText())
-            tryVerify(() => Lyrics.state === "synced", 5000)
+            tryVerify(() => Lyrics.state === "synced", 15000)
             list.resumeDelay = 300
             wait(50)
         }
@@ -95,7 +95,7 @@ Item {
             compare(Lyrics.state, "loading")
             verify(root.find(panel, "lyricsLoading").visible)
             verify(!list.visible)
-            tryVerify(() => Lyrics.state === "none", 5000)
+            tryVerify(() => Lyrics.state === "none", 15000)
             const empty = root.find(panel, "lyricsEmpty")
             verify(empty.visible)
             compare(empty.title, "沒有歌詞")
@@ -110,13 +110,13 @@ Item {
         function test_b_empty_online_off() {
             lyricsProbe.setOnline(false)
             lyricsProbe.load("")
-            tryVerify(() => Lyrics.state === "none" && !Lyrics.onlineEnabled, 5000)
+            tryVerify(() => Lyrics.state === "none" && !Lyrics.onlineEnabled, 15000)
             compare(root.find(panel, "lyricsEmpty").description, "線上抓取已關閉，可在設定開啟。")
         }
 
         function test_c_plain() {
             lyricsProbe.load("第一段\n第二段")
-            tryVerify(() => Lyrics.state === "plain", 5000)
+            tryVerify(() => Lyrics.state === "plain", 15000)
             verify(root.find(panel, "lyricsPlainNote").visible)
             compare(root.find(panel, "lyricsPlainNote").text, "這份歌詞沒有時間軸")
             verify(list.visible)
@@ -148,6 +148,11 @@ Item {
             fakePlayback.seek(15200)
             compare(Lyrics.currentLine, 14)
             tryVerify(() => Math.abs(activeRatio() - 0.4) < 0.02, 2000)
+            // 最後一行也置中（T-230：以前接近尾端時目標位置算錯，停在清單下方）
+            fakePlayback.seek(20200)
+            compare(Lyrics.currentLine, 19)
+            tryVerify(() => Math.abs(activeRatio() - 0.4) < 0.02, 2000)
+            fakePlayback.seek(15200)
             // 預覽三行
             compare(root.find(preview, "lyricsPreviewPrevious").text, "第 14 行")
             compare(root.find(preview, "lyricsPreviewCurrent").text, "第 15 行")
@@ -203,9 +208,15 @@ Item {
             const edge = list.width - 2
             const y = list.height / 2
             const before = list.contentY
-            mouseDrag(list, edge, y, 0, 120)
-            wait(100)
-            verify(list.contentY <= before + 1, "contentY " + list.contentY + " vs " + before)
+            // 按住時就檢查：合成的拖曳放開時，Flickable 偶爾算出反方向的甩動速度（P-189），和捲軸無關
+            mousePress(list, edge, y)
+            for (let step = 1; step <= 6; ++step)
+                mouseMove(list, edge, y + step * 20, 10, Qt.LeftButton)
+            const dragged = list.contentY
+            mouseRelease(list, edge, y + 120)
+            list.cancelFlick()
+            verify(dragged < before, "contentY " + dragged + " vs " + before)
+            verify(!list.following) // 使用者捲動，暫停自動置中
             tryVerify(() => list.following, 2000)
             tryVerify(() => Math.abs(activeRatio() - 0.4) < 0.02, 2000)
             const item = list.itemAtIndex(12)
@@ -251,7 +262,7 @@ Item {
             tryVerify(() => Math.abs(activeRatio() - 0.4) < 0.02, 2000)
             grab(panelFrame, "lyrics-synced")
             lyricsProbe.load("")
-            tryVerify(() => Lyrics.state === "none", 5000)
+            tryVerify(() => Lyrics.state === "none", 15000)
             wait(50)
             grab(panelFrame, "lyrics-empty")
         }

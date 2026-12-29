@@ -45,7 +45,7 @@ class LyricsView : public QObject {
     /// 目前播放到第幾行；第一行之前或不是同步歌詞時 -1。
     Q_PROPERTY(int currentLine READ currentLine NOTIFY currentLineChanged)
     /// 全螢幕正在播放（S-15）的底色：目前曲目封面主色壓暗後的值（BackdropLoader，在 C++ 算，
-    /// QML 不寫色碼）；沒有封面、取色失敗或沒有接底色時 #050505。換歌時結果回來才變（T-69）。
+    /// QML 不寫色碼）；沒有封面、取色失敗或沒有接底色時 #060607。換歌時結果回來才變（T-69）。
     /// 值是「#rrggbb」字串（本模組不連結 Qt Gui；QML 的 color 屬性直接接受）。
     Q_PROPERTY(QString fullscreenBackdrop READ fullscreenBackdrop NOTIFY fullscreenBackdropChanged)
     /// 淺色全螢幕的底色來源（AC-17-6）：封面主色原值「#rrggbb」（沒壓暗），沒有封面時空字串；

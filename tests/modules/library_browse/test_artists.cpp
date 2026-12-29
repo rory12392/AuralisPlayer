@@ -83,7 +83,7 @@ TEST_CASE("S-05：選藝人顯示他的專輯，播放整張專輯；重讀後�
     SearchController search(library);
     FakePlaybackService playback;
     AlbumsController albums(library, playback, search, nullptr);
-    ArtistsController artists(albums);
+    ArtistsController artists(albums, playback);
     artists.load();
     REQUIRE(waitFor([&] { return artists.loaded(); }));
     CHECK(namesOf(*artists.artists()) == QStringList{"Alpha", "Beta"});
@@ -101,6 +101,15 @@ TEST_CASE("S-05：選藝人顯示他的專輯，播放整張專輯；重讀後�
     CHECK(playback.calls() == QStringList{"playFrom 1"});
     CHECK(artists.albumIdAt(0) == 1);
     CHECK_FALSE(artists.playAlbum(2));
+
+    // 頁首（T-236）：摘要與全部專輯的播放、加入佇列，照畫面的順序
+    CHECK(artists.trackCount() == 3);
+    CHECK(artists.summaryText() == QStringLiteral("2 張專輯　3 首　3:00"));
+    playback.reset(0, -1);
+    CHECK(artists.playAll());
+    CHECK(playback.paths() == QStringList{"C:/1.flac", "C:/3a.flac", "C:/3b.flac"});
+    CHECK(artists.enqueueAll());
+    CHECK(playback.calls() == QStringList{"playFrom 0", "enqueueLast 3"});
 
     // 掃描後多了一位排在前面的藝人：選取（名稱）不變、列號跟著變
     library.set({memAlbum(1, "A1", "Alpha"), memAlbum(2, "B1", "Beta"), memAlbum(3, "A2", "Alpha"),

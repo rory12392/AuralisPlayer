@@ -2,8 +2,8 @@ import QtQuick
 import QtTest
 import Auralis.Ui
 
-// 工具列常駐項目（T-28）：UiRegistry.toolbarItems 依 order 放在頁面工具列左邊、每一頁都看得到、
-// 全螢幕時不顯示；載不到的項目只讓那一塊不出現，頁面工具列照常；窄視窗（960×640）時頁面工具列仍放得下。
+// 工具列常駐項目（T-28；T-231 起在上排，頁面工具列在內容區最上面一列）：UiRegistry.toolbarItems 依 order
+// 排列、每一頁都看得到、全螢幕時不顯示；載不到的項目只讓那一塊不出現，頁面工具列照常；窄視窗（960×640）時頁面工具列仍放得下。
 // 登記的項目見 quick_test_main.cpp：窄項目（order 10）、載不到的（15）、搜尋框樣子的（20），
 // 另有一頁有自己工具列的頁面 test/toolbar-page 與全螢幕頁 test/toolbar-fullscreen。
 // 最後在 1600×900 與 960×640 各截一張（testTmpDir），收尾時搬進 docs/evidence/screenshots/。
@@ -45,6 +45,14 @@ Item {
             return target.mapToItem(shell, 0, 0).x
         }
 
+        function topEdge(target) {
+            return target.mapToItem(shell, 0, 0).y
+        }
+
+        function bottomEdge(target) {
+            return target.mapToItem(shell, 0, target.height).y
+        }
+
         function init() {
             shell.width = root.width
             shell.height = root.height
@@ -60,23 +68,27 @@ Item {
             const search = item("fixtureToolbarSearch")
             verify(narrow.visible && search.visible)
             verify(rightEdge(narrow) <= leftEdge(search))
-            // 載不到的（order 15）不出現：只剩兩塊佔位
+            // 指令面板的入口在最前面（T-240）
+            const entry = item("paletteButton")
+            compare(entry.width, entry.implicitWidth)
+            verify(rightEdge(entry) <= leftEdge(narrow))
+            // 載不到的（order 15）不出現：只剩入口與兩塊佔位
             const row = item("toolbarItems")
             let shown = 0
             for (let i = 0; i < row.children.length; ++i) {
                 if (row.children[i].visible && row.children[i].width > 0)
                     ++shown
             }
-            compare(shown, 2)
+            compare(shown, 3)
             // 項目照自己的 implicitWidth
             compare(search.width, search.implicitWidth)
         }
 
-        function test_page_toolbar_right_of_items() {
+        function test_page_toolbar_below_items() {
             const page = pageToolbar()
             verify(page.visible, "頁面工具列沒有顯示")
-            verify(leftEdge(page) >= rightEdge(item("fixtureToolbarSearch")),
-                   "頁面工具列 " + leftEdge(page) + " 和搜尋框 " + rightEdge(item("fixtureToolbarSearch")) + " 重疊")
+            verify(topEdge(page) >= bottomEdge(item("fixtureToolbarSearch")),
+                   "頁面工具列 " + topEdge(page) + " 和搜尋框 " + bottomEdge(item("fixtureToolbarSearch")) + " 重疊")
             compare(Navigator.currentPage, "test/toolbar-page")
         }
 
@@ -105,8 +117,9 @@ Item {
             waitForRendering(shell)
             const page = pageToolbar()
             const search = item("fixtureToolbarSearch")
-            // 頁面工具列整排放得下，不和常駐項目或面板開關重疊
-            verify(leftEdge(page) >= rightEdge(search))
+            // 頁面工具列整排放得下，不和常駐項目重疊；常駐項目也不和輸出按鈕重疊
+            verify(topEdge(page) >= bottomEdge(search))
+            tryVerify(() => rightEdge(search) <= leftEdge(item("outputButton")))
             verify(page.implicitWidth <= page.width,
                    "頁面工具列放不下：需要 " + page.implicitWidth + "，只有 " + page.width)
         }

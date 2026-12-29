@@ -18,8 +18,13 @@ class SqliteConnection {
 public:
     using Row = QVariantList;
 
+    /// 一般的忙碌等待。
+    static constexpr int kBusyTimeoutMs = 5000;
+
     /// 開啟或建立資料庫檔。path 可以含任何 Unicode 字元。
-    static Result<std::unique_ptr<SqliteConnection>> open(const QString& path);
+    /// openWaitMs：別的程式占著檔案時，開啟這一步重試多久；開好之後的查詢一律等 kBusyTimeoutMs。
+    static Result<std::unique_ptr<SqliteConnection>> open(const QString& path,
+                                                          int openWaitMs = kBusyTimeoutMs);
     ~SqliteConnection();
 
     SqliteConnection(const SqliteConnection&) = delete;

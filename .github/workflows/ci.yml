@@ -14,7 +14,8 @@ permissions:
 jobs:
   build:
     runs-on: windows-2025
-    timeout-minutes: 60
+    # 第三方套件與主程式都從頭編，v1.5.0 光建置就要 58 分鐘
+    timeout-minutes: 120
     env:
       VCPKG_DEFAULT_TRIPLET: x64-windows
       # 跑者的主控台是 cp1252，Python 腳本（token 檢查、測試用的 check_*.py）印中文會失敗
@@ -69,7 +70,8 @@ jobs:
         run: |
           $env:QTDIR = $env:QT_ROOT_DIR
           cmake --preset windows-release -DAURALIS_DEV_BUILD=OFF -DAURALIS_WITH_ASIO=OFF
-          cmake --build --preset windows-release
+          # -k 0：有錯也把其他檔編完，一次看到全部錯誤（跑者的編譯器比本機新）；有錯時結束碼照樣不是 0
+          cmake --build --preset windows-release -- -k 0
 
       - name: token 檢查
         shell: pwsh

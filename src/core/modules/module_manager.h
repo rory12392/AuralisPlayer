@@ -33,7 +33,7 @@ public:
     ModuleManager& operator=(const ModuleManager&) = delete;
 
     void startAll();
-    /// 依啟動的相反順序呼叫 stop()；可以重複呼叫。
+    /// 關程式：先停止播放（之後不能再播），再依啟動的相反順序呼叫 stop()；可以重複呼叫。
     void stopAll() noexcept;
 
     const std::vector<ModuleStatus>& statuses() const { return m_statuses; }

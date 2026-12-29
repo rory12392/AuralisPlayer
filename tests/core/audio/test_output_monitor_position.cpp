@@ -92,6 +92,7 @@ TEST_CASE("AC-23-2：讀到的最後一框就是播放位置那一框；跳轉�
 TEST_CASE("AC-23-2：換曲（重新 play）與換格式重開裝置都換世代，框位置從新的裝置重新算起") {
     const AudioFormat format = pcmFormat(44100, 24);
     ProcessorChainImpl chain;
+    auralis::test::ListProvider provider; // 要活得比引擎久
     PlaybackEngine engine(chain);
     CaptureBackend capture(fastCapture());
     auto& monitor = engine.monitor();
@@ -110,7 +111,6 @@ TEST_CASE("AC-23-2：換曲（重新 play）與換格式重開裝置都換世代
     CHECK(rampIndex(samples.front()) - 1000000 == b.frame);
 
     // 換格式：下一首 48 kHz，裝置重開，序號從 2,000,000 起
-    auralis::test::ListProvider provider;
     auto next = std::make_unique<MemorySource>(pcmFormat(48000, 24), rampPcm(48000 * 2, 2000000));
     provider.tracks.push_back(EngineTrack{std::move(next), 0, -1, 2});
     engine.setNextTrackProvider(&provider);

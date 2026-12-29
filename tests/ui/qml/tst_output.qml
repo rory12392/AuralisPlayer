@@ -31,6 +31,17 @@ Item {
             return Output.devices.findIndex(row => row.selected)
         }
 
+        // 輸出按鈕的下緣：面板從這裡往下開（T-231）
+        function buttonBottom() {
+            const button = item("outputButton")
+            return button.mapToItem(shell, 0, button.height).y
+        }
+
+        function panelInWindow(scope) {
+            return scope.mapToItem(shell, 0, 0).y >= 0
+                    && scope.mapToItem(shell, 0, scope.height).y <= root.height
+        }
+
         function init() {
             Output.panelOpen = false
             fakeOutputs.reset()
@@ -55,6 +66,23 @@ Item {
             compare(Notifier.current.actionText, "重試")
             verify(Notifier.current.text.indexOf("裝置被其他程式使用中") >= 0)
             Notifier.dismiss(Notifier.current.id)
+        }
+
+        // 窄視窗（< 1200）只留取樣率；沒有播放、沒有取樣率時留輸出路徑，按鈕不是空的（T-231）
+        function test_narrow_button_never_empty() {
+            const path = item("outputPathText")
+            const format = item("outputFormatText")
+            root.width = 960
+            try {
+                tryCompare(item("outputButton"), "compact", true)
+                verify(path.visible && !format.visible)
+                verify(path.text.length > 0)
+                compare(path.text, Output.pathName)
+                fakePlayback.setOutput("WASAPI 獨占", [], "")
+                verify(format.visible && !path.visible)
+            } finally {
+                root.width = 1440
+            }
         }
 
         // P-117（T-202）：原因很長（6 項）時狀態標籤在按鈕內截斷（省略號），不超出按鈕左緣、不蓋到第二行；
@@ -150,7 +178,7 @@ Item {
 
         function test_panel_fits_small_window() {
             // 視窗矮到放不下整個面板時（960×640 加上模組的區塊），裝置清單讓出高度、其餘捲動，
-            // 面板頂端（標題「輸出」）仍在視窗內
+            // 面板底端仍在視窗內（面板從按鈕往下開）
             keyClick(Qt.Key_O, Qt.ControlModifier)
             const scope = item("outputPanel")
             tryVerify(() => scope.visible && scope.height > 0)
@@ -158,16 +186,16 @@ Item {
             const full = list.height
             const row = full / Output.devices.length
             const others = scope.height - full
-            const below = root.height - item("outputButton").mapToItem(shell, 0, 0).y
+            const above = buttonBottom()
             keyClick(Qt.Key_Escape)
-            root.height = Math.round(others + 2 * Theme.space2 + 2.5 * row + below)
+            root.height = Math.round(others + 2 * Theme.space2 + 2.5 * row + above)
             try {
                 keyClick(Qt.Key_O, Qt.ControlModifier)
                 tryVerify(() => scope.visible)
                 tryVerify(() => list.height < full, 5000, "裝置清單讓出高度：" + list.height)
                 verify(list.height >= 2 * Theme.space12, "至少留 2 列：" + list.height)
-                tryVerify(() => scope.mapToItem(shell, 0, 0).y >= 0, 5000,
-                          "面板頂端在視窗內：" + scope.mapToItem(shell, 0, 0).y)
+                tryVerify(() => panelInWindow(scope), 5000,
+                          "面板底端在視窗內：" + scope.mapToItem(shell, 0, scope.height).y)
                 keyClick(Qt.Key_Escape)
             } finally {
                 root.height = 900
@@ -207,13 +235,15 @@ Item {
                 verify(right <= scope.width - Theme.space6 + 0.5,
                        "送到 DAC 在框內：" + right + " / " + scope.width)
                 verify(text.paintedWidth <= text.width + 0.5, "處理的說明沒有超出自己那格")
-                tryVerify(() => scope.mapToItem(shell, 0, 0).y >= 0, 5000, "面板頂端在視窗內")
+                tryVerify(() => panelInWindow(scope), 5000, "面板在視窗內")
                 wait(200)
                 grabImage(root).save(testTmpDir + "/t-194-output-panel-" + data.tag + ".png")
-                // 更長的說明（加 ReplayGain 與輸出端的原因）：「處理」換行、面板跟著長高，送到 DAC 仍在框內
+                // 更長的說明（加 ReplayGain、外掛處理器與輸出端的原因）：「處理」換行、面板跟著長高，
+                // 送到 DAC 仍在框內
                 const shortHeight = scope.height
                 fakePlayback.setOutput("WASAPI 共享",
-                                       ["ReplayGain −6.2 dB", "等化器", "升頻 44.1 → 705.6 kHz",
+                                       ["ReplayGain −6.2 dB", "等化器", "名稱很長的第三方外掛處理器（第一個）",
+                                        "名稱很長的第三方外掛處理器（第二個）", "升頻 44.1 → 705.6 kHz",
                                         "音量 85%", "浮點轉成 32 bit 整數", "共享模式"], "")
                 fakePlayback.setOutputRates(44100, 16, 705600, 32)
                 tryVerify(() => text.lineCount >= 3, 5000, "處理換行：" + text.lineCount)
@@ -225,7 +255,7 @@ Item {
                        "換行時送到 DAC 仍在框內")
                 verify(text.mapToItem(scope, 0, 0).y + text.height <= scope.height,
                        "處理的最後一行在框內")
-                tryVerify(() => scope.mapToItem(shell, 0, 0).y >= 0, 5000, "長高後面板頂端仍在視窗內")
+                tryVerify(() => panelInWindow(scope), 5000, "長高後面板仍在視窗內")
                 keyClick(Qt.Key_Escape)
             } finally {
                 ThemeController.overrideMode(originalMode)
@@ -243,9 +273,9 @@ Item {
             tryVerify(() => scope.visible && list.height > 0)
             const row = list.height / Output.devices.length
             const others = scope.height - list.height
-            const below = root.height - item("outputButton").mapToItem(shell, 0, 0).y
+            const above = buttonBottom()
             keyClick(Qt.Key_Escape)
-            root.height = Math.round(others + 2 * Theme.space2 + 2.5 * row + below)
+            root.height = Math.round(others + 2 * Theme.space2 + 2.5 * row + above)
             try {
                 keyClick(Qt.Key_O, Qt.ControlModifier)
                 tryVerify(() => scope.visible && list.height < list.contentHeight)

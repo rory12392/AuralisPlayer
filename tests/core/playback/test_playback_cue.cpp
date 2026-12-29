@@ -60,8 +60,10 @@ TEST_CASE("AC-07-2：佇列裡相鄰的兩首 CUE 曲目經 PlaybackService 播�
         encodeFile(dir + QStringLiteral("\\album.flac"), "flac", "flac", format, pcm);
     INFO(why.toStdString());
     REQUIRE(why.isEmpty());
+    REQUIRE(flushToDisk(dir + QStringLiteral("\\album.flac")));
     const QString cuePath = dir + QStringLiteral("\\album.cue");
     writeBytes(cuePath, cueFixture(QStringLiteral("utf8-bom.cue")));
+    REQUIRE(flushToDisk(cuePath));
 
     SourceRegistryImpl sources;
     OutputRegistryImpl outputs{false};
@@ -106,8 +108,10 @@ TEST_CASE("AC-11-2：192 kHz CUE 曲目跳轉，位置只往前，送出的是�
         encodeFile(dir + QStringLiteral("\\album.flac"), "flac", "flac", format, pcm);
     INFO(why.toStdString());
     REQUIRE(why.isEmpty());
+    REQUIRE(flushToDisk(dir + QStringLiteral("\\album.flac")));
     const QString cuePath = dir + QStringLiteral("\\album.cue");
     writeBytes(cuePath, cueFixture(QStringLiteral("utf8-bom.cue")));
+    REQUIRE(flushToDisk(cuePath));
 
     SourceRegistryImpl sources;
     OutputRegistryImpl outputs{false};

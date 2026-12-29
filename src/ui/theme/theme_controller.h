@@ -45,6 +45,10 @@ public:
     /// 讀 Windows「顯示動畫」設定；回傳 true 表示動畫開著。測試可以換掉。
     using AnimationReader = std::function<bool()>;
 
+    /// 字型角色：標題寬體（Michroma）、內文（系統字）、等寬（JetBrains Mono）。
+    enum FontRole { HeadingFont, SansFont, MonoFont };
+    Q_ENUM(FontRole)
+
     ThemeController(QString settingsPath, QStyleHints* hints,
                     AnimationReader readAnimation = systemAnimationEnabled,
                     QObject* parent = nullptr);
@@ -63,7 +67,7 @@ public:
 
     /// 淺色全螢幕的底色（AC-17-6，DESIGN §2.3）：封面主色（0xRRGGBB）轉 HSL，明度拉到 ≥ 0.92、
     /// 飽和度壓到 ≤ 0.30（色相不變、已經夠亮的不壓暗）；沒有封面（nullopt）時是 Paper 的 bg
-    /// #f4f2ee。純計算，任何執行緒。
+    /// #f2f2f0。純計算，任何執行緒。
     static quint32 lightBackdropRgb(std::optional<quint32> rgb);
     /// QML 用：rgb 是顏色（「#rrggbb」或 color）或數字 0xRRGGBB；undefined、空字串、無效顏色
     /// 當成沒有封面。
@@ -74,7 +78,7 @@ public:
 
     /// 依字型角色建出完整的 QFont（保留退回順序的字族清單）。QML 不能在指定 font
     /// 之後再改 font.pixelSize，所以字級、字重、字距由 Theme.qml 的字型 token 一次給齊。
-    Q_INVOKABLE QFont makeFont(bool mono, int pixelSize, int weight, qreal letterSpacing = 0,
+    Q_INVOKABLE QFont makeFont(FontRole role, int pixelSize, int weight, qreal letterSpacing = 0,
                                bool uppercase = false) const;
 
     /// 重新讀「顯示動畫」設定（WM_SETTINGCHANGE 時呼叫）。
@@ -106,11 +110,12 @@ private:
     QString m_fullscreenTheme = QStringLiteral("dark");
     bool m_instantSwitch = false;
     bool m_reduceMotion = false;
+    QFont m_heading;
     QFont m_sans;
     QFont m_mono;
 };
 
-/// 載入隨程式附帶的字型（Jost、IBM Plex Mono），回傳載入成功的字族名稱。
+/// 載入隨程式附帶的字型（Michroma、JetBrains Mono），回傳載入成功的字族名稱。
 QStringList loadBundledFonts();
 
 } // namespace auralis::ui

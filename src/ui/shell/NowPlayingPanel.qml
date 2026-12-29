@@ -4,7 +4,7 @@ import QtQuick
 // 正在播放面板（畫面規格 S-11，AC-10-6）：封面（面板寬扣內距的正方形）、曲名、藝人（可點：藝人頁）、
 // 專輯與年份（可點：專輯詳細頁）、
 // 「曲目 <n> / <總數>」；髮絲線；四格讀數（格式、取樣率、位元深度、位元率，DSD 時換成
-// 格式、DSD 倍率、輸出方式、位元率）；髮絲線；模組登記的區塊。面板本身由主視窗殼收合（Ctrl+I、工具列的面板開關）。
+// 格式、DSD 倍率、輸出方式、位元率）；髮絲線；模組登記的區塊；髮絲線；訊號路徑的精簡版（按下開訊號頁）。面板本身由主視窗殼收合（Ctrl+I、播放列的面板開關）。
 // 歌詞預覽屬於歌詞模組（登記成區塊），模組停用時不顯示。
 Item {
     id: panel
@@ -18,6 +18,14 @@ Item {
         return UiRegistry.pageIds.indexOf(pageId) >= 0
     }
 
+    // 沒有曲目時精簡版不在畫面上，不用更新
+    SignalViewer {
+        visible: Player.hasTrack
+    }
+    SignalStages {
+        id: signalStages
+    }
+
     // 可點的文字（連結）：平常和一般文字一樣，滑鼠移上去畫 1px 底線、游標變手形；鍵盤焦點畫焦點框，
     // Tab 可到、Enter 與空白鍵觸發。linked 為 false 時就是一般文字：不能點、不進 Tab 順序。
     // 殼層不能匯入 Templates（token 檢查），用 TapHandler／HoverHandler 自己處理點擊與鍵盤。
@@ -27,6 +35,7 @@ Item {
         property string text
         property bool linked: false
         property color textColor: Theme.ink
+        property font textFont: Theme.body
         readonly property alias hoverCursor: hover.cursorShape
         signal clicked
 
@@ -58,7 +67,7 @@ Item {
             id: label
             width: link.width
             text: link.text
-            font: Theme.body
+            font: link.textFont
             color: link.textColor
             elide: Text.ElideRight
         }
@@ -143,12 +152,13 @@ Item {
                 linked: panel.inAlbum && panel.hasPage("library")
                 Accessible.name: linked ? qsTr("前往藝人 %1").arg(text) : text
                 // 音樂庫頁的藝人分頁（和 LIB 的「前往藝人」一致，T-202）
-                onClicked: Navigator.open("library", { tab: "artists", artist: Player.artist })
+                onClicked: Navigator.open("library", { tab: "artists", artist: Player.artist, request: Date.now() })
             }
             NowPlayingLink {
                 objectName: "nowPlayingAlbumLink"
                 text: Player.albumLine
                 textColor: Theme.inkMuted
+                textFont: Theme.bodyMedium
                 linked: panel.inAlbum && panel.hasPage("library/album")
                 Accessible.name: linked ? qsTr("前往專輯 %1").arg(Player.album) : text
                 onClicked: Navigator.open("library/album", { albumId: Player.albumId })
@@ -212,6 +222,22 @@ Item {
                             console.warn(panel.log, "正在播放面板區塊載入失敗", modelData.id, modelData.source)
                     }
                 }
+            }
+
+            // 訊號路徑的精簡版（S-22）：放在最後，矮視窗時既有內容的位置都不變
+            Rectangle {
+                width: parent.width
+                height: Theme.hairline
+                color: Theme.line
+            }
+            SignalPathMini {
+                objectName: "nowPlayingSignal"
+                width: parent.width
+                label: qsTr("訊號路徑")
+                format: Output.formatText || "—"
+                stages: signalStages.stages
+                enabled: panel.hasPage("signal")
+                onClicked: Navigator.open("signal")
             }
         }
     }

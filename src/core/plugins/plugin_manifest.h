@@ -29,6 +29,8 @@ struct PluginManifest {
     /// 深色與淺色主題用的標誌檔名（只有檔名、.svg 或 .png，在 plugin.json 旁邊）；沒寫時是空的。
     QString logoDark;
     QString logoLight;
+    /// 讀到的 plugin.json 原文的 SHA-256（小寫十六進位）：匯入前和資料夾清單裡那份比對（P-140）。
+    QByteArray sha256;
 };
 
 /// 讀 plugin.json；格式錯或缺欄位時回錯（訊息寫給使用者看，例：「plugin.json 缺少 dll」）。

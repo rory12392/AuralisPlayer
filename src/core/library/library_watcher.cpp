@@ -60,7 +60,7 @@ void LibraryWatcher::start() {
     connect(&m_manager, &LibraryManager::foldersChanged, this, &LibraryWatcher::syncFolders);
     syncFolders();
     if (!m_watches.empty()) {
-        m_manager.rescan();
+        m_manager.rescan({}, LibraryManager::ScanTrigger::Automatic);
     }
     // 升級前就在音樂庫的曲目補位元率與加入時間；上次沒補完的接著做（AC-10-5）
     m_manager.startMetaBackfill();
@@ -89,8 +89,9 @@ void LibraryWatcher::syncFolders() {
         watch->folder = folder;
         watch->debounce.setSingleShot(true);
         watch->debounce.setInterval(kDebounceMs);
-        connect(&watch->debounce, &QTimer::timeout, this,
-                [this, folder] { m_manager.rescan(folder); });
+        connect(&watch->debounce, &QTimer::timeout, this, [this, folder] {
+            m_manager.rescan(folder, LibraryManager::ScanTrigger::Automatic);
+        });
         // 監看執行緒的通知一律轉回 UI 執行緒；這個物件解構後送不到的通知由 Qt 丟掉
         watch->watcher = std::make_unique<FolderWatcher>(
             toLongPath(folder),

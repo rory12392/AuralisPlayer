@@ -29,6 +29,10 @@ Item {
             pageLoader.source = ""
             pageLoader.source = "qrc:/qt/qml/Auralis/Ui/shell/SettingsPage.qml"
             tryVerify(() => pageLoader.status === Loader.Ready)
+            // 一次只顯示一個分區（T-233）：清單排好後切到「外觀」
+            waitForPolish(root.Window.window)
+            mouseClick(item("settingsNav-appearance"))
+            compare(pageLoader.item.currentSection, "appearance")
         }
 
         function init() {

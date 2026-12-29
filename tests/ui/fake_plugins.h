@@ -28,6 +28,8 @@ class PluginsProbe : public QObject {
     Q_OBJECT
     Q_PROPERTY(QStringList calls READ calls NOTIFY changed)
     Q_PROPERTY(QStringList openedUrls READ openedUrls NOTIFY changed)
+    /// 每次確認（匯入第三方、重新確認）帶回來的 "<id>:<digest>"（T-207）。
+    Q_PROPERTY(QStringList confirmations READ confirmations NOTIFY changed)
 
 public:
     using Status = core::PluginStatus;
@@ -54,6 +56,7 @@ public:
 
     QStringList calls() const { return m_calls; }
     QStringList openedUrls() const { return m_openedUrls; }
+    QStringList confirmations() const { return m_confirmations; }
 
     /// 清單：[{id, name, type, version, state, reason, pending, builtin, logoDark, logoLight}]
     /// （state、pending 用 toString 的寫法；logo 是本機路徑，T-105）。
@@ -90,7 +93,7 @@ public:
     /// 下一個操作（匯入、移除、停用）回傳這個錯誤。
     Q_INVOKABLE void failNext(const QString& message) { m_nextError = message; }
     /// 匯入前檢查（inspect）回的內容：{id, name, type, version, abi, appAbi, official,
-    /// importable, reason, error}；error 不是空的時回錯。沒設時是官方 ASIO 外掛（T-178）。
+    /// importable, reason, digest, error}；error 不是空的時回錯。沒設時是官方 ASIO 外掛（T-178）。
     Q_INVOKABLE void setInspection(const QVariantMap& inspection) { m_inspection = inspection; }
     /// 這次啟動被自動停用的：[{id, name, kind: "initFailed"|"suspectedCrash"}]（T-177 的資料）。
     Q_INVOKABLE void setAutoDisabled(const QVariantList& plugins) {
@@ -114,6 +117,7 @@ public:
         m_plugins.clear();
         m_calls.clear();
         m_openedUrls.clear();
+        m_confirmations.clear();
         m_nextError.clear();
         m_inspection.clear();
         m_autoDisabled.clear();
@@ -185,6 +189,11 @@ private:
         emit changed();
     }
 
+    void confirm(const core::PluginConfirmation& confirmed) {
+        m_confirmations.append(confirmed.id + QLatin1Char(':') +
+                               QString::fromLatin1(confirmed.digest));
+    }
+
     ui::PluginsBackend backend() {
         return {[this] { return m_plugins; },
                 [this](const QString& path) { return importAs(path, false); },
@@ -208,12 +217,16 @@ private:
                 },
                 [this] { return m_autoDisabled; },
                 [this](const QString& path) { return inspect(path); },
-                [this](const QString& path) { return importAs(path, true); },
-                [this](const QString& id) {
-                    log(QStringLiteral("reconfirm:") + id);
+                [this](const QString& path, const core::PluginConfirmation& confirmed) {
+                    confirm(confirmed);
+                    return importAs(path, true);
+                },
+                [this](const core::PluginConfirmation& confirmed) {
+                    confirm(confirmed);
+                    log(QStringLiteral("reconfirm:") + confirmed.id);
                     Result<bool> result = true;
                     if (!fail(result)) {
-                        setPending(id, Status::Pending::Enable);
+                        setPending(confirmed.id, Status::Pending::Enable);
                     }
                     return result;
                 }};
@@ -256,12 +269,14 @@ private:
         info.official = in.value(QStringLiteral("official"), true).toBool();
         info.importable = in.value(QStringLiteral("importable"), true).toBool();
         info.reason = in.value(QStringLiteral("reason")).toString();
+        info.digest = in.value(QStringLiteral("digest")).toString().toLatin1();
         return info;
     }
 
     QList<Status> m_plugins;
     QStringList m_calls;
     QStringList m_openedUrls;
+    QStringList m_confirmations;
     QString m_nextError;
     QVariantMap m_inspection;
     QList<core::AutoDisabledPlugin> m_autoDisabled;

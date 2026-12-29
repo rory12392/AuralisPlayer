@@ -62,7 +62,7 @@ Item {
         anchors.top: header.bottom
         anchors.leftMargin: Theme.space6
         anchors.rightMargin: Theme.space6
-        anchors.topMargin: visible ? Theme.space4 : 0
+        anchors.topMargin: visible ? Theme.space3 : 0
         visible: page.status === "ready" && PlaylistTracks.missingCount > 0 && (page.info?.exists ?? false)
         height: visible ? remapButton.implicitHeight : 0
 
@@ -74,7 +74,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             text: qsTr("%1 首找不到檔案").arg(
                       Number(PlaylistTracks.missingCount).toLocaleString(Qt.locale("en_US"), "f", 0))
-            font: Theme.body
+            font: Theme.bodyMedium
             color: Theme.inkMuted
             elide: Text.ElideRight
         }
@@ -93,7 +93,8 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: missingBar.bottom
-        anchors.topMargin: Theme.space4
+        // 平常直接接在頁首的線下面；有提示列時隔開
+        anchors.topMargin: missingBar.visible ? Theme.space3 : 0
         anchors.bottom: parent.bottom
         visible: page.info?.exists ?? false
         // 載入中與錯誤時不顯示清單（空的時候清單仍在，接住拖進來的曲目）
@@ -117,7 +118,7 @@ Item {
 
     EmptyState {
         objectName: "playlistEmpty"
-        anchors.centerIn: tracks
+        anchors.fill: tracks
         visible: page.status === "ready" && PlaylistTracks.count === 0 && (page.info?.exists ?? false)
         title: qsTr("這個播放清單還沒有曲目")
         description: qsTr("從音樂庫把曲目拖進來，或匯入 foobar2000 的播放清單。")

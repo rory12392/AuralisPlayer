@@ -200,6 +200,7 @@ SoakResult runSoak(int seconds, bool withDsd, std::shared_ptr<DsdSink> dsdSink,
     result.dsdRequested = withDsd;
     const bool dsd = withDsd && dsdSink != nullptr;
     core::ProcessorChainImpl chain;
+    SignalProvider provider(dsd);
     core::PlaybackEngine engine(chain);
     if (dsd) {
         result.dsdSink = dsdSink->name();
@@ -213,7 +214,6 @@ SoakResult runSoak(int seconds, bool withDsd, std::shared_ptr<DsdSink> dsdSink,
     options.maxCaptureSeconds = 0;
     options.continuityThreshold = kStepThreshold;
     core::CaptureBackend capture(options);
-    SignalProvider provider(dsd);
     engine.setNextTrackProvider(&provider);
     result.stepThreshold = kStepThreshold;
 

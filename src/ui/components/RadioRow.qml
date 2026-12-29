@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Templates as T
 
 // 一列一個選項、右側有說明或狀態（介面規範 §3，例：輸出裝置）。列高 48。
-// 選取：surfaceRaised 底＋實心圓點；不可用：停用並把 unavailableReason 寫在右側。
+// 選取：surfaceRaised 底＋左側 3px amber 線＋實心方點；不可用：停用並把 unavailableReason 寫在右側。
 // 同一個父項目裡的 RadioRow 自動互斥；上下鍵移到上一個／下一個可用的列並選取。
 // 使用者選了這一列（點擊或方向鍵）時發出 selected()。
 T.RadioButton {
@@ -15,7 +15,7 @@ T.RadioButton {
     signal selected()
 
     readonly property bool isRadioRow: true
-    // 選取圓點的大小
+    // 選取方框的大小
     readonly property int dotSize: Theme.space3
 
     implicitWidth: Theme.panelWidth
@@ -56,7 +56,7 @@ T.RadioButton {
         anchors.verticalCenter: parent.verticalCenter
         width: control.dotSize
         height: control.dotSize
-        radius: Theme.radiusFull
+        radius: Theme.radius0
         color: Theme.transparent
         border.width: Theme.hairline
         border.color: control.enabled ? Theme.ink : Theme.inkFaint
@@ -66,7 +66,7 @@ T.RadioButton {
             anchors.centerIn: parent
             width: Theme.space1 + Theme.space1 / 2
             height: width
-            radius: Theme.radiusFull
+            radius: Theme.radius0
             color: Theme.ink
         }
     }
@@ -90,7 +90,7 @@ T.RadioButton {
             anchors.rightMargin: Theme.space3
             anchors.verticalCenter: parent.verticalCenter
             text: control.detail
-            font: Theme.body
+            font: Theme.bodyMedium
             color: control.enabled ? Theme.inkMuted : Theme.inkFaint
             elide: Text.ElideRight
         }
@@ -112,7 +112,14 @@ T.RadioButton {
         color: control.checked || control.hovered ? Theme.surfaceRaised : Theme.transparent
 
         Behavior on color {
-            ColorAnimation { duration: Theme.motionState; easing.type: Easing.InOutQuad }
+            ColorAnimation { duration: Theme.motionState; easing.bezierCurve: Theme.easeStandard }
+        }
+
+        Rectangle {
+            visible: control.checked
+            anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+            width: 3 * Theme.hairline
+            color: Theme.amber
         }
 
         FocusFrame {

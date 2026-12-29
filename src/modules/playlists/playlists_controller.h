@@ -4,6 +4,7 @@
 
 #include <auralis/job_gate.h>
 #include <auralis/library_query.h>
+#include <auralis/search_provider.h>
 #include <auralis/track_drag_payload.h>
 
 #include <QObject>
@@ -13,6 +14,7 @@
 #include <QtQml/qqmlregistration.h>
 
 #include <memory>
+#include <optional>
 
 class QQmlEngine;
 class QJSEngine;
@@ -89,6 +91,9 @@ public:
     /// {exists, id, name, count}：播放清單頁用；不存在時 exists=false。
     Q_INVOKABLE QVariantMap info(qint64 id) const;
 
+    /// 播放清單的搜尋提供者（AC-37-3；模組 start() 登記）。函式捕捉 this，控制器要活得比登記久。
+    SearchProvider searchProvider();
+
     /// 不經確認直接刪除（requestRemove 確認後呼叫；測試也用）。
     bool remove(qint64 id);
     /// 重讀播放清單清單。
@@ -116,6 +121,12 @@ private:
     void restoreItems(qint64 id, const QList<PlaylistItem>& removed);
     /// 建立新播放清單並加入曲目、進入改名；回傳 id，失敗時 0。
     qint64 createFromTracks(const QList<TrackRef>& tracks);
+    /// 可以交給播放的曲目（找不到的不含）；讀不到時通知錯誤、回傳 std::nullopt。
+    std::optional<QList<TrackRef>> playableTracks(qint64 id);
+    /// 名稱符合 text 的播放清單，最多 limit 筆；沒有符合的回傳空的。
+    QList<SearchGroup> search(const QString& text, int limit) const;
+    /// 對搜尋結果的播放清單播放、接著播或加到佇列最後；空的、全部找不到時通知。
+    void activateFromSearch(qint64 id, SearchAction action);
     QString nameOf(qint64 id) const;
     void reportError(const QString& text, const Error& error);
 

@@ -67,5 +67,26 @@ Item {
             const library = sidebarItem(shell, "音樂庫")
             tryVerify(() => !library.current)
         }
+
+        // T-232：某個側欄頁有同 id 的區塊時，那一頁不畫自己的一列，由區塊代替；別的 id 的區塊不影響。
+        // 登記收不回來，所以放最後（函式照名稱順序執行）
+        function test_z_section_replaces_page_row() {
+            nowPlayingProbe.addFixture("sidebarSection", "other", "SettingsSectionFixture.qml", 10)
+            tryVerify(() => findChild(shell, "fixtureCheckbox") !== null)
+            verify(sidebarItem(shell, "音樂庫") !== null, "沒有同 id 的區塊時照舊畫一列")
+
+            nowPlayingProbe.addFixture("sidebarSection", "library", "SidebarSectionFixture.qml", 5)
+            tryVerify(() => findChild(shell, "sidebarSectionFixture") !== null)
+            tryVerify(() => sidebarItem(shell, "音樂庫") === null, 5000, "由區塊代替那一列")
+            // 頁面照樣是側欄第一頁（啟動、歡迎頁、「音樂」分頁用）
+            compare(UiRegistry.sidebarPages[0].id, "library")
+            verify(Navigator.open("library"))
+            // 區塊依 order 排，前面沒有空位
+            const section = findChild(shell, "sidebarSectionFixture")
+            const other = findChild(shell, "fixtureCheckbox")
+            waitForPolish(shell.Window.window)
+            compare(section.mapToItem(findChild(shell, "sidebar"), 0, 0).y, Theme.space2)
+            verify(section.mapToItem(shell, 0, 0).y < other.mapToItem(shell, 0, 0).y)
+        }
     }
 }

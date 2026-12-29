@@ -1,5 +1,5 @@
-// 全螢幕底色（T-69，AC-17-2）：封面主色壓暗（HSL 明度 ≤ 0.10、飽和度 ≤ 0.40，沒有封面用 #050505），
-// 任何輸入色和 fsInkMuted 的對比 ≥ 4.5:1（DESIGN §2.3）；在 JobRunner 工作裡取主色，
+// 全螢幕底色（T-69，AC-17-2）：封面主色壓暗（HSL 明度 ≤ 0.10、飽和度 ≤ 0.40，沒有封面用 #060607），
+// 任何輸入色和 inkMuted的對比 ≥ 4.5:1（DESIGN §2.3）；在 JobRunner 工作裡取主色，
 // 快速連續切歌只有最後一首生效；Lyrics.fullscreenBackdrop 跟著變並發出通知。
 #include "backdrop.h"
 #include "fake_playback_service.h"
@@ -34,8 +34,8 @@ std::shared_ptr<int> countSignal(Sender* sender, Signal signal) {
     return count;
 }
 
-/// DESIGN §2.2 的 fsInkMuted（Void 的 inkMuted）。
-constexpr quint32 kFsInkMuted = 0x9a968e;
+/// DESIGN §2.2 的 inkMuted（Void）。
+constexpr quint32 kInkMuted = 0x8c8c90;
 
 double channel(quint32 rgb, int shift) {
     const double c = static_cast<double>((rgb >> shift) & 0xff) / 255.0;
@@ -132,7 +132,7 @@ struct BackdropFixture {
 
 } // namespace
 
-TEST_CASE("AC-17-2：任何輸入色壓暗後與 fsInkMuted 的對比 ≥ 4.5:1，明度 ≤ 0.10、飽和度 ≤ 0.40") {
+TEST_CASE("AC-17-2：任何輸入色壓暗後與 inkMuted的對比 ≥ 4.5:1，明度 ≤ 0.10、飽和度 ≤ 0.40") {
     // DESIGN 指定的六種，再加上 RGB 每軸 16 階的所有組合（含最亮、最飽和的邊界）
     QList<quint32> inputs{0xffffff, 0xffff00, 0x0000ff, 0x808080, 0x000000, 0xff0000};
     for (quint32 r = 0; r < 256; r += 17) {
@@ -145,11 +145,11 @@ TEST_CASE("AC-17-2：任何輸入色壓暗後與 fsInkMuted 的對比 ≥ 4.5:1�
     double worst = 100;
     for (const quint32 input : inputs) {
         const quint32 out = parse(backdropColor(input));
-        worst = std::min(worst, contrast(out, kFsInkMuted));
+        worst = std::min(worst, contrast(out, kInkMuted));
         const auto [l, s] = lightnessSaturation(out);
         INFO("輸入 " << QString::number(input, 16).toStdString() << " → "
                      << backdropColor(input).toStdString());
-        CHECK(contrast(out, kFsInkMuted) >= 4.5);
+        CHECK(contrast(out, kInkMuted) >= 4.5);
         CHECK(l <= 0.10 + 0.5 / 255); // 量化到 8 位元的誤差
         // 很暗的顏色量化後飽和度會跳動（差 1 階就算很大），只檢查明度夠的
         if (l >= 0.05) {
@@ -160,8 +160,8 @@ TEST_CASE("AC-17-2：任何輸入色壓暗後與 fsInkMuted 的對比 ≥ 4.5:1�
     CHECK(worst >= 4.5);
 }
 
-TEST_CASE("AC-17-2：色相保留，暗色不提亮；沒有封面或取色失敗是 #050505") {
-    CHECK(backdropColor(std::nullopt) == u"#050505"_s);
+TEST_CASE("AC-17-2：色相保留，暗色不提亮；沒有封面或取色失敗是 #060607") {
+    CHECK(backdropColor(std::nullopt) == u"#060607"_s);
     // 純紅：明度 0.5、飽和度 1 → 0.10、0.40：R = 0.14、G = B = 0.06
     CHECK(backdropColor(0xff0000) == u"#240f0f"_s);
     // 已經夠暗的顏色照原樣（不提亮）
@@ -175,11 +175,11 @@ TEST_CASE("AC-17-2：在背景工作取主色，回到 UI 執行緒後才變；�
     QObject::connect(&f.jobs, &JobRunner::submitted,
                      [&submitted](quint64, const QString& name) { submitted.append(name); });
     const auto changed = countSignal(&f.loader, &BackdropLoader::changed);
-    CHECK(f.loader.color() == u"#050505"_s);
+    CHECK(f.loader.color() == u"#060607"_s);
     f.loader.load(f.track(u"red"_s, 0xff0000));
     REQUIRE(submitted.size() == 1);
     CHECK(submitted.first() == u"計算封面主色"_s);
-    CHECK(f.loader.color() == u"#050505"_s); // 結果回來之前維持目前的顏色
+    CHECK(f.loader.color() == u"#060607"_s); // 結果回來之前維持目前的顏色
     REQUIRE(waitFor([&] { return f.loader.color() == u"#240f0f"_s; }));
     CHECK(*changed == 1);
 
@@ -190,36 +190,36 @@ TEST_CASE("AC-17-2：在背景工作取主色，回到 UI 執行緒後才變；�
     CHECK(*changed == 1);
 }
 
-TEST_CASE("AC-17-2：沒有封面、讀不到、工作丟例外時用 #050505；clear 也是") {
+TEST_CASE("AC-17-2：沒有封面、讀不到、工作丟例外時用 #060607；clear 也是") {
     BackdropFixture f;
     f.loader.load(f.track(u"red"_s, 0xff0000));
     REQUIRE(waitFor([&] { return f.loader.color() == u"#240f0f"_s; }));
 
     f.loader.load(f.track(u"unreadable"_s, std::nullopt));
-    REQUIRE(waitFor([&] { return f.loader.color() == u"#050505"_s; }));
+    REQUIRE(waitFor([&] { return f.loader.color() == u"#060607"_s; }));
 
     f.loader.load(f.track(u"red"_s, 0xff0000));
     REQUIRE(waitFor([&] { return f.loader.color() == u"#240f0f"_s; }));
     f.library.addCoverTrack(u"nocover"_s, QString()); // coverKey 空字串＝沒有封面
     f.loader.load({u"nocover"_s, 0});
-    REQUIRE(waitFor([&] { return f.loader.color() == u"#050505"_s; }));
+    REQUIRE(waitFor([&] { return f.loader.color() == u"#060607"_s; }));
 
     f.loader.load(f.track(u"red"_s, 0xff0000));
     REQUIRE(waitFor([&] { return f.loader.color() == u"#240f0f"_s; }));
     f.loader.load({u"notinlibrary"_s, 0}); // 不在音樂庫的檔案
-    REQUIRE(waitFor([&] { return f.loader.color() == u"#050505"_s; }));
+    REQUIRE(waitFor([&] { return f.loader.color() == u"#060607"_s; }));
 
     f.loader.load(f.track(u"red"_s, 0xff0000));
     REQUIRE(waitFor([&] { return f.loader.color() == u"#240f0f"_s; }));
     f.covers.setThrows(u"boom"_s);
     f.library.addCoverTrack(u"boom"_s, u"boom"_s);
     f.loader.load({u"boom"_s, 0});
-    REQUIRE(waitFor([&] { return f.loader.color() == u"#050505"_s; }));
+    REQUIRE(waitFor([&] { return f.loader.color() == u"#060607"_s; }));
 
     f.loader.load(f.track(u"red"_s, 0xff0000));
     REQUIRE(waitFor([&] { return f.loader.color() == u"#240f0f"_s; }));
     f.loader.clear();
-    CHECK(f.loader.color() == u"#050505"_s);
+    CHECK(f.loader.color() == u"#060607"_s);
 }
 
 TEST_CASE("快速連續切歌：只有最後一首的主色生效，舊的結果晚到也丟掉") {
@@ -242,12 +242,12 @@ TEST_CASE("快速連續切歌：只有最後一首的主色生效，舊的結果
     CHECK(f.loader.color() == backdropColor(0xffff00));
     CHECK(*changed == 2);
 
-    // 切歌後馬上 clear：晚到的結果不覆蓋 #050505
+    // 切歌後馬上 clear：晚到的結果不覆蓋 #060607
     f.loader.load(f.track(u"slowRed"_s, 0xff0000, 200));
     f.loader.clear();
     REQUIRE(f.jobs.waitForDone(5000));
     waitFor([] { return false; }, 200);
-    CHECK(f.loader.color() == u"#050505"_s);
+    CHECK(f.loader.color() == u"#060607"_s);
 }
 
 TEST_CASE("載入器先被刪掉時，還在跑的取色工作不會把結果送給已刪掉的物件") {
@@ -291,13 +291,13 @@ TEST_CASE("AC-17-2（P-LYR-10）：停止時進行中的取色等它結束，還
     CHECK(library.usedAfterGone.load() == 0); // 第二首開始時直接結束，沒查音樂庫
 }
 
-TEST_CASE("AC-17-2：Lyrics.fullscreenBackdrop 跟著底色變並發出通知；沒有接底色時是 #050505") {
+TEST_CASE("AC-17-2：Lyrics.fullscreenBackdrop 跟著底色變並發出通知；沒有接底色時是 #060607") {
     BackdropFixture f;
     LyrDatabase db;
     FakePlaybackService playback;
     LyricsLoader lyrics(f.jobs, f.library, *db.db);
     LyricsView view(lyrics, playback, nullptr);
-    CHECK(view.fullscreenBackdrop() == u"#050505"_s);
+    CHECK(view.fullscreenBackdrop() == u"#060607"_s);
 
     view.setBackdrop(&f.loader);
     const auto notified = countSignal(&view, &LyricsView::fullscreenBackdropChanged);

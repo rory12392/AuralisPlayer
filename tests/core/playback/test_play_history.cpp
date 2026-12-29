@@ -118,7 +118,8 @@ public:
     std::map<QString, QByteArray> tracks;
 };
 
-/// 記憶體音源＋Capture 後端（4 倍速）＋播放紀錄；寫入函式記下每一筆與它在哪條執行緒跑。
+/// 記憶體音源＋Capture 後端（4 倍速）＋播放紀錄；寫入函式記下每一筆（更新時改那一筆）與它在
+/// 哪條執行緒跑；給了 write 時用它的結果（寫入失敗）。
 struct Fixture {
     explicit Fixture(std::function<auralis::Result<qint64>(const PlayEvent&)> write = {}) {
         if (QCoreApplication::instance() == nullptr) {
@@ -129,13 +130,18 @@ struct Fixture {
         }
         service.setOutputBackend(std::make_unique<CaptureBackend>(fastCapture()));
         history = std::make_unique<PlayHistory>(
-            service, jobs, [this, write](const PlayEvent& event) -> auralis::Result<qint64> {
-                {
-                    const std::lock_guard lock(mutex);
-                    events.push_back(event);
-                    threads.push_back(QThread::currentThread());
+            service, jobs,
+            [this, write](const PlayEvent& event,
+                          std::optional<qint64> rowId) -> auralis::Result<qint64> {
+                const std::lock_guard lock(mutex);
+                threads.push_back(QThread::currentThread());
+                if (rowId) {
+                    events.at(static_cast<std::size_t>(*rowId - 1)) = event;
+                    return *rowId;
                 }
-                return write ? write(event) : auralis::Result<qint64>(1);
+                events.push_back(event);
+                return write ? write(event)
+                             : auralis::Result<qint64>(static_cast<qint64>(events.size()));
             });
     }
 
@@ -168,11 +174,12 @@ struct Fixture {
     OutputRegistryImpl outputs{false};
     ProcessorChainImpl processors;
     PlaybackServiceImpl service{sources, outputs, processors, 17};
-    JobRunner jobs;
-    std::unique_ptr<PlayHistory> history;
+    // history 解構時還會送出更新、jobs 解構時等它寫完，所以寫入函式用的這三個要最後才拆
     std::mutex mutex;
     std::vector<PlayEvent> events;
     std::vector<QThread*> threads;
+    JobRunner jobs;
+    std::unique_ptr<PlayHistory> history;
 };
 
 } // namespace
@@ -190,7 +197,7 @@ TEST_CASE("AC-30-1：播完一首記一筆（身分、長度、已聽時間）�
     CHECK(events[0].subsong == 0);
     CHECK(events[0].durationMs == 1000);
     CHECK(events[0].listenedMs >= 500);
-    CHECK(events[0].listenedMs < 1000);
+    CHECK(events[0].listenedMs <= 1000);
     CHECK(events[0].playedAt >= before);
     CHECK(events[0].playedAt <= QDateTime::currentMSecsSinceEpoch());
     CHECK(f.threads[0] != QThread::currentThread());
@@ -236,7 +243,7 @@ TEST_CASE("AC-30-1：重複單曲每播一輪是新的一次，各記一筆") {
     for (const PlayEvent& event : f.recorded()) {
         CHECK(event.path == a.path);
         CHECK(event.listenedMs >= 250);
-        CHECK(event.listenedMs < 500);
+        CHECK(event.listenedMs <= 500);
     }
 }
 
@@ -249,9 +256,10 @@ TEST_CASE("AC-30-1：寫入失敗只寫日誌，不影響播放，背景工作�
     const TrackRef b = f.add(QStringLiteral("B"), 0.5);
     f.service.playFrom({a, b}, 0);
     REQUIRE(f.drive([&] { return f.service.state() == State::Stopped; }));
-    CHECK(f.recorded().size() == 2);
+    // 兩首各試兩次：到門檻時新增，播放結束時因為還沒有那一筆再新增一次（AC-30-6）
+    CHECK(f.recorded().size() == 4);
     QCoreApplication::processEvents();
-    REQUIRE(finished.count() == 2);
+    REQUIRE(finished.count() == 4);
     for (const auto& args : finished) {
         CHECK(args.at(2).value<JobRunner::Outcome>() == JobRunner::Outcome::Succeeded);
     }
@@ -267,10 +275,14 @@ TEST_CASE("AC-30-1：寫進 play_events 一列；長度不知道時 duration_ms 
     path = dir.filePath(QStringLiteral("library.db"));
     REQUIRE(auralis::core::migrateDatabase(path).hasValue());
     PlayEvent event{kTrack.path, auralis::pathKey(kTrack.path), 3, 1700000000000, 5000, 10000};
-    REQUIRE(write(event).hasValue());
+    REQUIRE(write(event, std::nullopt).hasValue());
     event.durationMs = -1;
+    event.listenedMs = 200000;
+    const auto second = write(event, std::nullopt);
+    REQUIRE(second.hasValue());
+    // 更新只改那一筆的已聽時間（AC-30-6）
     event.listenedMs = 240000;
-    REQUIRE(write(event).hasValue());
+    REQUIRE(write(event, second.value()).hasValue());
     const auto rows = auralis::test::allRows(
         path, QStringLiteral("SELECT path, path_key, subsong, played_at, listened_ms, "
                              "duration_ms FROM play_events ORDER BY id"));
@@ -288,5 +300,5 @@ TEST_CASE("AC-30-1：寫進 play_events 一列；長度不知道時 duration_ms 
 TEST_CASE("AC-30-1：沒有資料庫時寫入回傳錯誤，不丟例外") {
     const QString none;
     const auto write = PlayHistory::databaseWriter(none);
-    CHECK_FALSE(write(PlayEvent{kTrack.path, kTrack.path, 0, 1, 1, 1}).hasValue());
+    CHECK_FALSE(write(PlayEvent{kTrack.path, kTrack.path, 0, 1, 1, 1}, std::nullopt).hasValue());
 }

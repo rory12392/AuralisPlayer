@@ -3,6 +3,9 @@
 // T-154（US-28）：裝置的 DSD 速率也交給外掛（PCM 轉 DSD），外掛可以回 DSD 格式。
 #include "plugin_rate_converter.h"
 
+#include "remodulate_probe.h"
+
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -36,6 +39,13 @@ AudioFormat fromC(const AuralisAudioFormat& c) {
 /// 交給外掛的最高 DSD 位元率：DSD512。
 constexpr quint32 kMaxDsdRate = 22579200;
 
+/// 呼叫外掛的 outputFormat 時拿著：設定頁的探問（UI 執行緒）和引擎（解碼執行緒）各有自己的包裝，
+/// 問的是同一個外掛，而 SDK 沒有說它可以同時被呼叫。只包住那一次呼叫；處理音訊的函式不碰它。
+std::mutex& outputFormatMutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+
 QString fromUtf8(const char* text) {
     return text != nullptr ? QString::fromUtf8(text) : QString();
 }
@@ -53,8 +63,8 @@ QList<quint32> ratesUpTo(const QList<quint32>& rates, quint32 maxRate) {
 }
 
 PluginRateConverter::PluginRateConverter(const AuralisRateConverterApi* api, QString name,
-                                         quint32 maxRate)
-    : m_api(api), m_name(std::move(name)), m_maxRate(maxRate) {}
+                                         quint32 maxRate, bool remodulateDsd)
+    : m_api(api), m_name(std::move(name)), m_maxRate(maxRate), m_remodulateDsd(remodulateDsd) {}
 
 PluginRateConverter::~PluginRateConverter() {
     release();
@@ -86,11 +96,20 @@ std::optional<AudioFormat> PluginRateConverter::outputFormat(const AudioFormat& 
     const AuralisAudioFormat cSource = toC(source);
     AuralisAudioFormat output{};
     output.structSize = sizeof(AuralisAudioFormat);
+    const AuralisResult result = [&] {
+        const std::lock_guard lock(outputFormatMutex());
+        return m_api->outputFormat(&cSource, &cCaps, &output);
+    }();
     // 不轉換（AURALIS_ERR_UNSUPPORTED）與其他錯誤都照原取樣率播
-    if (m_api->outputFormat(&cSource, &cCaps, &output) != AURALIS_OK) {
+    if (result != AURALIS_OK) {
         return std::nullopt;
     }
     return fromC(output);
+}
+
+std::optional<AudioFormat> PluginRateConverter::pcmForDsdSource(const DsdFormat& dsd,
+                                                                const DeviceCaps& caps) {
+    return remodulationPcm(*this, dsd, caps);
 }
 
 Result<bool> PluginRateConverter::prepare(const AudioFormat& input, const AudioFormat& output) {

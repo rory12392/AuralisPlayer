@@ -31,10 +31,13 @@ struct PluginsBackend {
     std::function<QList<core::AutoDisabledPlugin>()> autoDisabled;
     /// 匯入前只讀檔檢查（官方或第三方、介面版本；T-176）。沒有設定時當成官方、直接匯入。
     std::function<Result<core::PluginInspection>(const QString& manifestPath)> inspect;
-    /// 使用者在安裝警告（S-20）按了「安裝第三方外掛」後的匯入（thirdPartyConfirmed，T-178）。
-    std::function<Result<bool>(const QString& manifestPath)> importThirdParty;
-    /// 「檔案已變更」的第三方外掛在 S-20 按了「確認並載入」（T-178）。
-    std::function<Result<bool>(const QString& id)> reconfirm;
+    /// 使用者在安裝警告（S-20）按了「安裝第三方外掛」後的匯入（T-178）；confirmed 是檢查時的
+    /// id 與內容摘要，之後內容變了就回錯（T-207）。
+    std::function<Result<bool>(const QString& manifestPath,
+                               const core::PluginConfirmation& confirmed)>
+        importThirdParty;
+    /// 「檔案已變更」的第三方外掛在 S-20 按了「確認並載入」（T-178）；confirmed 同上。
+    std::function<Result<bool>(const core::PluginConfirmation& confirmed)> reconfirm;
 
     /// 接到 PluginManager（它要活得比控制器久）。
     static PluginsBackend from(core::PluginManager& manager);
@@ -122,7 +125,7 @@ public:
 signals:
     void changed();
     /// 要使用者先看過第三方外掛的警告（S-20）：{mode: "install"|"reconfirm", id, name, typeText,
-    /// version, abi, folder, manifest}。
+    /// version, abi, folder, manifest, digest}；digest 是檢查時的內容摘要，確認後帶回（T-207）。
     void thirdPartyConfirmRequested(const QVariantMap& request);
 
 private:

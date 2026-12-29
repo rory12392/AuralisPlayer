@@ -2,7 +2,8 @@ import QtQuick
 import QtQuick.Templates as T
 
 // 只有圖示的按鈕（介面規範 §3）。text 必填：同時是 Accessible.name 與 ToolTip。
-// size：24（圖示 16）或 40（圖示 20）；variant：plain（預設）、round（播放鍵，48 的 1px ink 正圓框）。
+// size：24（圖示 16）或 40（圖示 20）；variant：plain（預設）、round（播放鍵，48 的 1px ink 方框；
+// 名稱沿用，外觀已改成直角）。
 // checkable 時選取狀態是 surfaceRaised 底＋ink 框（例：正在播放面板開關、輸出按鈕）。
 T.Button {
     id: control
@@ -44,18 +45,17 @@ T.Button {
     }
 
     background: Rectangle {
-        radius: control.round ? Theme.radiusFull : Theme.radius0
+        radius: Theme.radius0
         color: control.down || control.hovered || control.checked ? Theme.surfaceRaised : Theme.transparent
         border.width: control.round || control.checked ? Theme.hairline : 0
         border.color: control.enabled ? Theme.ink : Theme.line
 
         Behavior on color {
-            ColorAnimation { duration: Theme.motionState; easing.type: Easing.InOutQuad }
+            ColorAnimation { duration: Theme.motionState; easing.bezierCurve: Theme.easeStandard }
         }
 
         FocusFrame {
             visible: control.visualFocus
-            radius: control.round ? Theme.radiusFull : Theme.radius0
         }
     }
 

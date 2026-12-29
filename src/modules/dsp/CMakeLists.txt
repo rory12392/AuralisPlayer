@@ -51,8 +51,11 @@ qt_add_qml_module(auralis_mod_dsp_qml
         plugin_processor_controller.h
         plugin_rate_converter.cpp
         plugin_rate_converter.h
+        remodulate_probe.cpp
+        remodulate_probe.h
         upsample_controller.cpp
         upsample_controller.h
+        upsample_controller_remodulate.cpp
 )
 target_include_directories(auralis_mod_dsp_qml PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # qmlcachegen 產生的 C++ 會讓 Qt 標頭出現「不可能執行到的程式碼」警告（C4702），不是我們的程式

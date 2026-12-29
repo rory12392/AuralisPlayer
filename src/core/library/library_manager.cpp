@@ -52,12 +52,19 @@ LibraryManager::LibraryManager(JobRunner& jobs, LibraryQueryImpl& query,
             [this](quint64 id, const QString&, JobRunner::Outcome outcome, const QString& error) {
                 onJobFinished(id, outcome == JobRunner::Outcome::Failed, error);
             });
+    connect(&m_jobs, &JobRunner::deferredChanged, this, [this](quint64 id) {
+        if (id == m_currentJob) {
+            emit scanDeferredChanged();
+        }
+    });
 }
 
 LibraryManager::~LibraryManager() {
+    // 取消被暫緩的工作時會同步收到通知，解構途中不再往外發
+    disconnect(&m_jobs, nullptr, this, nullptr);
     // 工作會呼叫這個物件，所以先讓它結束（取消後最多再讀完一批標籤）
     if (m_state) {
-        m_state->cancel = true;
+        cancelCurrent();
         m_state->done.acquire();
     }
     // 補值工作在每一首之間檢查取消；排隊中還沒開始的過了閘門就直接結束
@@ -84,7 +91,9 @@ void LibraryManager::startMetaBackfill() {
             throw std::runtime_error(db.error().message.toStdString());
         }
         BackfillCallbacks callbacks;
+        // 每個檔案之前、交易之外呼叫，所以兼當暫緩的檢查點
         callbacks.cancelled = [&context] {
+            context.waitWhileDeferred();
             return context.isCancelled();
         };
         callbacks.progress = [&context](int done, int total) {
@@ -99,7 +108,12 @@ void LibraryManager::startMetaBackfill() {
                 this, [this] { m_query.notifyScanFinished(); }, Qt::QueuedConnection);
         }
     };
-    m_backfillJob = m_jobs.submit(QStringLiteral("補齊位元率與加入時間"), std::move(work));
+    m_backfillJob = m_jobs.submit(QStringLiteral("補齊位元率與加入時間"), std::move(work),
+                                  JobRunner::JobClass::DeferWhilePlaying);
+}
+
+bool LibraryManager::scanDeferred() const {
+    return m_currentJob != 0 && m_jobs.isDeferred(m_currentJob);
 }
 
 void LibraryManager::ensureLoaded() {
@@ -174,6 +188,7 @@ LibraryManager::AddResult LibraryManager::addFolder(const QString& path) {
     m_folders.append(clean);
     emit foldersChanged();
     m_pending.append({Op::Kind::Add, clean});
+    promoteCurrent();
     startNext();
     return AddResult::Added;
 }
@@ -198,22 +213,28 @@ void LibraryManager::removeFolder(const QString& path) {
         (m_current->path.isEmpty() || pathKey(m_current->path) == key)) {
         // 正在掃全部時，移除後把其他資料夾重新排一次（增量，沒變的不重讀）
         rescanAll = m_current->path.isEmpty();
-        m_state->cancel = true;
+        cancelCurrent();
     }
     m_pending.append({Op::Kind::Remove, folder});
     if (rescanAll) {
         m_pending.append({Op::Kind::Scan, {}});
     }
+    promoteCurrent();
     startNext();
 }
 
-void LibraryManager::rescan(const QString& path) {
+void LibraryManager::rescan(const QString& path, ScanTrigger trigger) {
     const QString clean = path.isEmpty() ? QString() : cleanFolderPath(path);
-    const bool queued = std::any_of(m_pending.cbegin(), m_pending.cend(), [&clean](const Op& op) {
+    const auto queued = std::find_if(m_pending.begin(), m_pending.end(), [&clean](const Op& op) {
         return op.kind == Op::Kind::Scan && op.path == clean;
     });
-    if (!queued) {
-        m_pending.append({Op::Kind::Scan, clean});
+    if (queued == m_pending.end()) {
+        m_pending.append({Op::Kind::Scan, clean, trigger});
+    } else if (trigger == ScanTrigger::User) {
+        queued->trigger = trigger;
+    }
+    if (trigger == ScanTrigger::User) {
+        promoteCurrent();
     }
     startNext();
 }
@@ -221,7 +242,19 @@ void LibraryManager::rescan(const QString& path) {
 void LibraryManager::cancelScan() {
     m_pending.removeIf([](const Op& op) { return op.kind == Op::Kind::Scan; });
     if (m_current && m_current->kind != Op::Kind::Remove) {
-        m_state->cancel = true;
+        cancelCurrent();
+    }
+}
+
+void LibraryManager::cancelCurrent() {
+    m_state->cancel = true;
+    m_jobs.cancel(m_currentJob);
+}
+
+void LibraryManager::promoteCurrent() {
+    if (m_current && m_current->trigger == ScanTrigger::Automatic) {
+        m_current->trigger = ScanTrigger::User;
+        m_jobs.promote(m_currentJob);
     }
 }
 
@@ -229,7 +262,14 @@ void LibraryManager::startNext() {
     if (m_current || m_pending.isEmpty()) {
         return;
     }
-    const Op op = m_pending.takeFirst();
+    // 使用者要求的先做，沒有才做自動的
+    auto next = std::find_if(m_pending.begin(), m_pending.end(),
+                             [](const Op& op) { return op.trigger == ScanTrigger::User; });
+    if (next == m_pending.end()) {
+        next = m_pending.begin();
+    }
+    const Op op = *next;
+    m_pending.erase(next);
     auto state = std::make_shared<JobState>();
     m_current = op;
     m_state = state;
@@ -237,13 +277,20 @@ void LibraryManager::startNext() {
     emit scanningChanged();
 
     const QString databasePath = m_databasePath;
+    // 上面的訊號的接收者可能已經改變它（取消、使用者又要求掃描），所以看 m_current 現在的值
+    const auto jobClass = m_current->trigger == ScanTrigger::Automatic
+                              ? JobRunner::JobClass::DeferWhilePlaying
+                              : JobRunner::JobClass::Normal;
     m_currentJob = m_jobs.submit(
-        QStringLiteral("音樂庫"), [this, op, state, databasePath](JobContext& context) {
+        QStringLiteral("音樂庫"),
+        [this, op, state, databasePath](JobContext& context) {
             struct Done {
                 JobState& state;
                 ~Done() { state.done.release(); }
             } done{*state};
+            // 掃描器在每一批、每個 .cue 之前、交易之外呼叫，所以兼當暫緩的檢查點
             const auto cancelled = [&] {
+                context.waitWhileDeferred();
                 return state->cancel || context.isCancelled();
             };
             if (cancelled()) {
@@ -297,7 +344,16 @@ void LibraryManager::startNext() {
             ScanReport report = scanLibrary(*db.value(), roots, callbacks);
             QMutexLocker lock(&state->mutex);
             state->report = std::move(report);
-        });
+        },
+        jobClass);
+    if (state->cancel) {
+        // 編號還沒有的時候就被取消：補上，否則被暫緩的工作不會醒
+        m_jobs.cancel(m_currentJob);
+    }
+    if (scanDeferred()) {
+        // 一交出去就被暫緩時，通知在編號還沒有的時候就發過了
+        emit scanDeferredChanged();
+    }
 }
 
 void LibraryManager::onJobFinished(quint64 id, bool failed, const QString& error) {

@@ -83,6 +83,10 @@ public:
         m_playback.resetPaused(1, 0);
         m_playback.setOutputStatus(status(0, 2822400));
     }
+    Q_INVOKABLE void playDsd(const QString& route) { // route 見 FakePlaybackService::setDsd
+        m_playback.resetPaused(1, 0);
+        m_playback.setDsd(route);
+    }
     Q_INVOKABLE void stop() { m_playback.stop(); }
     Q_INVOKABLE void failWrites(bool fail) { m_database.fail = fail; }
 
@@ -145,21 +149,30 @@ public:
         emit m_pluginsUi.changed();
         m_up.restart(plugins);
         m_playback.stop();
-        emit m_playback.rateConversionChanged({});
+        m_playback.setRateConversion({});
     }
-    /// state：0 Off、1 Converting、2 NotHigher、3 Dsd、4 ToDsd、5 Unsupported（暫停中，裝置支援
-    /// 44.1–768 kHz）。
+    /// state：0 Off、1 Converting、2 NotHigher、3 Dsd、4 ToDsd、5 Unsupported、6 DsdRemodulated
+    /// （中間 PCM 352.8 kHz）；暫停中，裝置支援 44.1–768 kHz。
     Q_INVOKABLE void convert(int state, int source, int output) {
         m_playback.resetPaused(1, 0);
         RateConversionStatus status;
         status.state = static_cast<RateConversionStatus::State>(state);
         status.sourceRate = static_cast<quint32>(source);
         status.outputRate = static_cast<quint32>(output);
+        status.intermediateRate = state == 6 ? 352800 : 0;
         if (state == 1 || state == 2 || state == 5) {
             status.deviceRates = {44100,  48000,  88200,  96000,  176400,
                                   192000, 352800, 384000, 705600, 768000};
         }
-        emit m_playback.rateConversionChanged(status);
+        m_playback.setRateConversion(status);
+    }
+    /// 假外掛能不能輸出 DSD（決定有沒有「DSD 重新調變」，US-31）；restart() 或重新探問後生效。
+    Q_INVOKABLE void setPluginDsd(bool on) {
+        test::dsp::fakeUpsampler().outputDsd = on;
+        m_settings.remove(QStringLiteral("upsample/remodulateDsd"));
+    }
+    Q_INVOKABLE bool acceptsDsd() const {
+        return m_chain.current != nullptr && m_chain.current->acceptsDsdSource();
     }
     Q_INVOKABLE void fail() { emit m_playback.rateConverterFailed(QStringLiteral("假外掛出錯")); }
     Q_INVOKABLE bool hasConverter() const { return m_chain.current != nullptr; }

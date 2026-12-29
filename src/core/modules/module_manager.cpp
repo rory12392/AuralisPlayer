@@ -1,6 +1,7 @@
 #include "modules/module_manager.h"
 
 #include "library/module_database_impl.h"
+#include "modules/module_ui_registry.h"
 #include "settings/module_settings_impl.h"
 
 #include <QLoggingCategory>
@@ -79,7 +80,8 @@ class ModuleHostImpl final : public ModuleHost {
 public:
     ModuleHostImpl(CoreServices& services, QString code, const QString& settingsPath)
         : m_services(services), m_code(std::move(code)), m_database(m_code, services.databasePath),
-          m_settings(settingsPath, m_code), m_windowMode(services.windowMode, m_code),
+          m_settings(settingsPath, m_code), m_ui(services.ui, m_code),
+          m_windowMode(services.windowMode, m_code),
           m_outputMonitor(services.playback.outputMonitor()) {}
 
     QString moduleCode() const override { return m_code; }
@@ -92,7 +94,7 @@ public:
     SourceRegistry& sources() override { return m_services.sources; }
     ProcessorChain& processors() override { return m_services.processors; }
     CoverService& covers() override { return m_services.covers; }
-    UiRegistry& ui() override { return m_services.ui; }
+    UiRegistry& ui() override { return m_ui; }
     Navigator& navigator() override { return m_services.navigator; }
     Dialogs& dialogs() override { return m_services.dialogs; }
     Notifier& notifier() override { return m_services.notifier; }
@@ -109,6 +111,7 @@ private:
     QString m_code;
     ModuleDatabaseImpl m_database;
     ModuleSettingsImpl m_settings;
+    ModuleUiRegistry m_ui;
     ModuleWindowMode m_windowMode;
     ModuleOutputMonitor m_outputMonitor;
 };
@@ -167,6 +170,8 @@ void ModuleManager::startAll() {
             m_started.push_back(std::move(entry));
             qCInfo(lcModules).noquote() << "模組已啟動：" << registration.code;
         } catch (...) {
+            // 登記到一半的指令、搜尋提供者與上排分頁收回：它們的函式會碰到馬上要拆掉的模組
+            m_services.ui.releaseOwner(registration.code);
             // start() 中途失敗前登記的替代視窗不能留著（核心保證主視窗回得來）
             m_services.windowMode.releaseOwner(registration.code);
             // 登記到一半的輸出監看讀者也收回（否則之後每段都複製）
@@ -186,7 +191,11 @@ void ModuleManager::startAll() {
 }
 
 void ModuleManager::stopAll() noexcept {
+    // 解碼、開檔與預讀的執行緒會呼叫模組註冊的處理器與音源：先讓播放完全停下來才能拆模組
+    m_services.playback.shutdown();
     while (!m_started.empty()) {
+        // 指令、搜尋提供者與上排分頁在 stop() 之前收回：stop() 會拆掉它們用到的物件
+        m_services.ui.releaseOwner(m_started.back()->host->moduleCode());
         m_started.back()->module->stop();
         // 停用的模組登記的替代視窗收回；正在替代視窗時切回主視窗並通知
         m_services.windowMode.releaseOwner(m_started.back()->host->moduleCode());

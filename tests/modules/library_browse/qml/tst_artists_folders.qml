@@ -140,7 +140,9 @@ Item {
             verify(tree.activeFocus)
             compare(LibraryFolders.selectedPath, "C:\\t")
             compare(LibraryFolders.trackCount, 16) // 含子資料夾
-            compare(foldersPage.statusText, "16 首")
+            // 首數寫在路徑列，狀態列不重複（T-243）
+            compare(find(foldersPage, "folderCount").text, "16 首")
+            compare(foldersPage.statusText ?? "", "")
 
             keyClick(Qt.Key_Down)
             compare(LibraryFolders.selectedPath, "C:\\t\\ACG")

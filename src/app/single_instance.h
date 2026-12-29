@@ -26,6 +26,9 @@ public:
     /// 這個行程搶到了管道（沒有別的執行個體）。管道建立因其他原因失敗時也是 true（照常自己開）。
     bool isPrimary() const { return m_primary; }
 
+    /// 這個資料夾有沒有主要的執行個體在執行（P-135）。只問：不佔用管道、不連線、不送資料。
+    static bool hasPrimary(const QString& key);
+
     /// 次要的執行個體：把完整路徑交給主要的執行個體（空清單＝只把視窗叫到前面），回傳是否送達。
     /// 主要的執行個體忙或剛啟動時最多等 kConnectTimeoutMs。
     bool forward(const QStringList& paths) const;

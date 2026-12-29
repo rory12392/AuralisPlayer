@@ -5,7 +5,7 @@ import "TrackColumns.js" as TrackColumns
 
 // 曲目列（介面規範 §3）：播放標記、封面縮圖、曲名、藝人、專輯、長度、格式、取樣率；欄位由頁面指定
 // （columns，和 ListHeader 用同一份才會對齊；格式見 TrackColumns.js）。固定槽位以外的欄從 record 取值
-// （例：record: model，欄 { id: "year", role: "year" }）。寬度不夠時依欄的 priority 藏欄（介面規範 §4）。狀態：hover、選取（highlighted，surfaceRaised 底）、
+// （例：record: model，欄 { id: "year", role: "year" }）。寬度不夠時依欄的 priority 藏欄（介面規範 §4）。狀態：hover、選取（highlighted，surfaceRaised 底＋左側 3px amber 線）、
 // 正在播放（6px amber 方點）、找不到檔案（文字轉 inkMuted，最右欄寫「找不到檔案」）。
 // 清單的鍵盤操作（上下鍵、Enter 播放、選單鍵…）由頁面的 ListView 處理（介面規範 §7）。
 T.ItemDelegate {
@@ -21,6 +21,8 @@ T.ItemDelegate {
     // 封面的 Accessible.name；空字串時用 album（借用 album 槽放別的值的清單要給，例：專輯清單放年份）
     property string coverName
     property bool showCover: true
+    // 藝人放在曲名下面一行（窄的清單，例：佇列面板）；曲名要是 columns 的第一欄，columns 不再放藝人
+    property bool artistBelow: false
     property bool playing: false
     property bool missing: false
     // 其他要標在列上的狀態（例：「無法播放」）；有值時取代最右欄
@@ -112,15 +114,35 @@ T.ItemDelegate {
                     width: row.columnWidths[index] ?? 0
                     visible: width > 0
                     height: cells.height
+                    // 下面留一行給藝人
+                    bottomPadding: row.artistBelow && modelData.id === "title" && row.artist.length > 0
+                                   ? Theme.lineSmall : 0
                     verticalAlignment: Text.AlignVCenter
                     horizontalAlignment: modelData.align === "right" ? Text.AlignRight : Text.AlignLeft
                     text: last && row.statusText.length > 0 ? row.statusText : row.textOf(modelData)
+                    readonly property bool muted: row.missing
+                                                  || (modelData.id !== "title" && !(last && row.statusText.length > 0))
                     font: last && row.statusText.length > 0 ? Theme.small
-                          : numeric ? Theme.monoSmall : Theme.body
-                    color: row.missing || (modelData.id !== "title" && !(last && row.statusText.length > 0))
-                           ? Theme.inkMuted : Theme.ink
+                          : numeric ? Theme.monoSmall : muted ? Theme.bodyMedium : Theme.body
+                    color: muted ? Theme.inkMuted : Theme.ink
                     elide: Text.ElideRight
                 }
+            }
+        }
+
+        // 其他清單不建立這一行
+        Loader {
+            active: row.artistBelow
+            anchors.left: cells.left
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: Theme.space1
+            sourceComponent: Text {
+                objectName: "trackArtistLine"
+                width: row.columnWidths[0] ?? 0
+                text: row.artist
+                font: Theme.small
+                color: Theme.inkMuted
+                elide: Text.ElideRight
             }
         }
     }
@@ -134,7 +156,15 @@ T.ItemDelegate {
             anchors.leftMargin: Theme.space6
             anchors.rightMargin: Theme.space6
             height: Theme.hairline
-            color: Theme.line
+            color: Theme.lineFaint
+        }
+
+        Rectangle {
+            objectName: "selectedMark"
+            visible: row.highlighted
+            anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+            width: 3 * Theme.hairline
+            color: Theme.amber
         }
 
         FocusFrame {

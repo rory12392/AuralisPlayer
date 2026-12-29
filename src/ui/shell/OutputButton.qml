@@ -29,10 +29,12 @@ Button {
             spacing: Theme.space1
 
             Text {
-                visible: !button.compact
+                objectName: "outputPathText"
+                // 窄視窗沒有取樣率可顯示時（沒有播放）留輸出路徑，按鈕才不會是空的
+                visible: !button.compact || Output.formatText.length === 0
                 width: parent.width
-                text: Output.deviceName.length > 0 ? qsTr("%1　%2").arg(Output.pathName).arg(Output.deviceName)
-                                                   : Output.pathName
+                text: !button.compact && Output.deviceName.length > 0
+                      ? qsTr("%1　%2").arg(Output.pathName).arg(Output.deviceName) : Output.pathName
                 font: Theme.body
                 color: Theme.ink
                 elide: Text.ElideRight
@@ -91,7 +93,7 @@ Button {
     OutputPanel {
         id: panel
         x: button.width - width
-        y: -height - Theme.space2
+        y: button.height + Theme.space2
         onClosed: {
             Output.panelOpen = false
             // Esc 或點外面關閉後，焦點回到輸出按鈕（畫面規格 S-14）

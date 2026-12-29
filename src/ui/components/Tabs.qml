@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Templates as T
 
-// 面板頁籤（介面規範 §3，例：正在播放／歌詞／佇列）：底線式，目前頁籤是 ink 字＋2px ink 底線。
+// 面板頁籤（介面規範 §3，例：正在播放／歌詞／佇列）：底線式，目前頁籤是 ink 字＋2px amber 底線。
 // model：頁籤文字的陣列。Tab 只停在目前的頁籤，左右鍵切換；切換時 currentIndex 改變。
 T.TabBar {
     id: control
@@ -43,7 +43,7 @@ T.TabBar {
 
             contentItem: Text {
                 text: tab.text
-                font: tab.checked ? Theme.bodyMedium : Theme.body
+                font: Theme.bodyMedium
                 color: !tab.enabled ? Theme.inkFaint : tab.checked || tab.hovered ? Theme.ink : Theme.inkMuted
                 verticalAlignment: Text.AlignVCenter
             }
@@ -52,7 +52,7 @@ T.TabBar {
                 Rectangle {
                     anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
                     height: 2 * Theme.hairline
-                    color: tab.checked ? Theme.ink : Theme.transparent
+                    color: tab.checked ? Theme.amber : Theme.transparent
                 }
                 FocusFrame {
                     visible: tab.visualFocus

@@ -277,7 +277,7 @@ TEST_CASE("S-05：藝人頁的開頁參數 {artist} 選中該藝人；曲目藝�
     SearchController search(library);
     FakePlaybackService playback;
     AlbumsController albums(library, playback, search, nullptr);
-    ArtistsController artists(albums);
+    ArtistsController artists(albums, playback);
 
     artists.selectArtist(QStringLiteral("Beta")); // 還沒讀
     artists.load();
@@ -303,14 +303,14 @@ TEST_CASE("S-05：藝人頁的開頁參數 {artist} 選中該藝人；曲目藝�
 
     // 讀完前記住的名稱不存在：讀完後回到全部藝人
     AlbumsController albums2(library, playback, search, nullptr);
-    ArtistsController artists2(albums2);
+    ArtistsController artists2(albums2, playback);
     artists2.selectArtist(QStringLiteral("沒有這位"));
     artists2.load();
     REQUIRE(waitFor([&] { return artists2.loaded(); }));
     CHECK(artists2.selectedRow() == 0);
     // 讀完前收到曲目藝人：讀完後對到所屬的分組
     AlbumsController albums3(library, playback, search, nullptr);
-    ArtistsController artists3(albums3);
+    ArtistsController artists3(albums3, playback);
     artists3.selectArtist(QStringLiteral("Guest"));
     artists3.load();
     REQUIRE(waitFor([&] { return artists3.loaded(); }));

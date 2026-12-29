@@ -45,6 +45,9 @@ namespace {
 
 using namespace auralis;
 
+/// 假的 Windows「顯示動畫」設定，由 lyricsProbe.setReduceMotion 切換（T-238）。
+bool g_animationEnabled = true;
+
 /// 記憶體裡的音樂庫：只提供內嵌歌詞（依路徑），可以讓讀取變慢（看載入中的狀態）。
 class QuickLibrary final : public LibraryQuery {
 public:
@@ -170,9 +173,10 @@ class LyricsProbe : public QObject {
 
 public:
     LyricsProbe(QString dir, QuickLibrary& library, mod::lyr::LyricsLoader& loader,
-                MemorySettings& settings, OnlineStub& online, mod::lyr::BackdropLoader& backdrop)
+                MemorySettings& settings, OnlineStub& online, mod::lyr::BackdropLoader& backdrop,
+                ui::ThemeController& theme)
         : m_dir(std::move(dir)), m_library(library), m_loader(loader), m_settings(settings),
-          m_online(online), m_backdrop(backdrop) {}
+          m_online(online), m_backdrop(backdrop), m_theme(theme) {}
     /// lyrics 空字串＝沒有歌詞；delayMs 讓讀取變慢。
     Q_INVOKABLE void load(const QString& lyrics, int delayMs = 0) {
         const QString path = m_dir + QStringLiteral("/t%1.flac").arg(++m_count);
@@ -191,6 +195,11 @@ public:
     Q_INVOKABLE void setOnline(bool on) { m_settings.setValue(QStringLiteral("online"), on); }
     /// 之後載入的曲目本機沒有歌詞時，線上那段回傳什麼（T-67）。
     Q_INVOKABLE void setOnlineResult(const QString& result) { m_online.setResult(result); }
+    /// 代替 Windows「顯示動畫」設定（T-238）：true＝減少動態。
+    Q_INVOKABLE void setReduceMotion(bool reduce) {
+        g_animationEnabled = !reduce;
+        m_theme.refreshReduceMotion();
+    }
 
 private:
     QString m_dir;
@@ -199,6 +208,7 @@ private:
     MemorySettings& m_settings;
     OnlineStub& m_online;
     mod::lyr::BackdropLoader& m_backdrop;
+    ui::ThemeController& m_theme;
     QString m_nextCover;
     int m_count = 0;
 };
@@ -249,7 +259,7 @@ public slots:
         }
         m_database = std::make_unique<core::ModuleDatabaseImpl>(QStringLiteral("LYR"), dbPath);
         m_theme = std::make_unique<ui::ThemeController>(root + QStringLiteral("/settings.ini"),
-                                                        nullptr, [] { return true; });
+                                                        nullptr, [] { return g_animationEnabled; });
         ui::ThemeController::setInstance(m_theme.get());
         m_backdrop.reset(); // 參照上一輪的 JobRunner，先刪
         m_services = std::make_unique<core::CoreServices>();
@@ -270,7 +280,7 @@ public slots:
             std::make_unique<mod::lyr::BackdropLoader>(m_services->jobs, m_library, m_covers);
         m_view->setBackdrop(m_backdrop.get());
         m_probe = std::make_unique<LyricsProbe>(root, m_library, *m_loader, m_settings, stub,
-                                                *m_backdrop);
+                                                *m_backdrop, *m_theme);
         // 全螢幕（T-68）讀 Player 與 Output：曲名「全螢幕曲名 <n>」（n 是假佇列的檔名）、
         // 藝人、專輯與格式固定；輸出清單用介面測試的假輸出
         m_player.reset();

@@ -193,9 +193,11 @@ PluginsBackend PluginsBackend::from(core::PluginManager& manager) {
             [&manager](const QString& id, bool enabled) { return manager.setEnabled(id, enabled); },
             [&manager] { return manager.newlyAutoDisabled(); },
             [&manager](const QString& path) { return manager.inspectPlugin(path); },
-            [&manager](const QString& path) { return manager.importPlugin(path, true); },
-            [&manager](const QString& id) {
-                return manager.reconfirmPlugin(id);
+            [&manager](const QString& path, const core::PluginConfirmation& confirmed) {
+                return manager.importPlugin(path, confirmed);
+            },
+            [&manager](const core::PluginConfirmation& confirmed) {
+                return manager.reconfirmPlugin(confirmed);
             }};
 }
 
@@ -307,7 +309,8 @@ QVariantMap PluginsController::confirmRequest(const QString& mode,
             {QStringLiteral("version"), info.version},
             {QStringLiteral("abi"), info.abi},
             {QStringLiteral("folder"), QDir::toNativeSeparators(info.folder)},
-            {QStringLiteral("manifest"), manifest}};
+            {QStringLiteral("manifest"), manifest},
+            {QStringLiteral("digest"), QString::fromLatin1(info.digest)}};
 }
 
 void PluginsController::confirmRemove(const QString& id) {

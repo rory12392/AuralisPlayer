@@ -41,6 +41,13 @@ public:
     OutputErrorKind lastErrorKind() const noexcept override { return m_lastErrorKind; }
     std::optional<OutputError> playbackError() const override;
     QString signalChange() const override;
+    /// 獨占才照著用；共享模式固定 30 毫秒（回傳 false）。
+    bool setDeviceBufferMs(int milliseconds) override {
+        m_deviceBufferMs = milliseconds;
+        return m_mode == WasapiMode::Exclusive;
+    }
+    double bufferMs() const override;
+    bool bufferFellBack() const override { return m_bufferFellBack; }
     /// 取樣率轉換器用的裝置能力：獨占模式下以 IsFormatSupported 問常見的 PCM 取樣率
     /// （不初始化、不發聲）；共享模式經 Windows 混音器，回傳空的（不轉換）。
     DeviceCaps deviceCaps(quint16 channels) override;
@@ -53,8 +60,11 @@ public:
 private:
     Result<AudioFormat> openExclusive(const AudioFormat& requested);
     Result<AudioFormat> openShared(const AudioFormat& requested);
-    /// 事件驅動獨占的初始化；緩衝大小沒對齊時以對齊後的週期換一個新的 IAudioClient 再試。
+    /// 事件驅動獨占的初始化（wasapi_backend_init.cpp）：照 m_deviceBufferMs 決定週期，
+    /// 裝置不接受時退回裝置預設。
     Result<bool> initializeExclusive(const WAVEFORMATEXTENSIBLE& wave);
+    /// 以 period 初始化；緩衝大小沒對齊時以對齊後的週期換一個新的 IAudioClient 再試。
+    Result<bool> initializeWithPeriod(const WAVEFORMATEXTENSIBLE& wave, REFERENCE_TIME period);
     /// Initialize 之後：事件、緩衝大小、IAudioRenderClient、轉換用的暫存區。
     Result<bool> prepareStream(const AudioFormat& requested, const AudioFormat& device);
     Result<bool> startStream(IRenderSource& source);
@@ -70,6 +80,9 @@ private:
     Microsoft::WRL::ComPtr<IAudioClient> m_client;
     Microsoft::WRL::ComPtr<IAudioRenderClient> m_render;
     HANDLE m_event = nullptr;
+    /// 想要的裝置緩衝長度（毫秒；0 是裝置預設），與這次開啟有沒有退回裝置預設。
+    int m_deviceBufferMs = 0;
+    bool m_bufferFellBack = false;
     // 以下在 open() 設定，播放中不變（音訊執行緒只讀）
     AudioFormat m_requested;
     AudioFormat m_device;

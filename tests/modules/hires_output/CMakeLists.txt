@@ -8,9 +8,13 @@ add_executable(auralis_out_tests
     test_dop_sink.cpp
     test_dop_switch.cpp
     test_dsd_source.cpp
+    # 從記憶體開啟（T-255），比對的工具和核心測試共用
+    ${PROJECT_SOURCE_DIR}/tests/core/audio/memory_source_helpers.h
+    test_dsd_memory.cpp
     test_native_dsd.cpp
     dsd_tone.h
     test_pcm_convert.cpp
+    test_dsd_float.cpp
     test_out_module.cpp
     test_dsd_mode.cpp
     test_replay_gain.cpp

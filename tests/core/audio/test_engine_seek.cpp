@@ -128,9 +128,9 @@ TEST_CASE("AC-11-2：撤回預開的下一首後重新要，接上的是新的�
     CaptureBackend::Options options = fastCapture();
     options.speed = 1.0;
     CaptureBackend backend(options);
-    // 1 秒的曲目不到 5 秒，play() 先填緩衝時就問了下一首
+    // 1 秒的曲目不到 30 秒，play() 先填緩衝時就要下一首；準備執行緒晚一點才問
     REQUIRE(engine.play(EngineTrack{source(first), 0, -1, 1}, backend));
-    REQUIRE(provider.asked().size() == 1);
+    REQUIRE(waitUntil([&] { return provider.asked().size() == 1; }));
 
     provider.offer(replaced, 3);
     engine.invalidateNextTrack();

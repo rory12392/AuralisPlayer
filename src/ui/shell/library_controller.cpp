@@ -48,6 +48,8 @@ LibraryController::LibraryController(core::LibraryManager& manager, const Librar
     });
     connect(&m_manager, &core::LibraryManager::scanningChanged, this,
             &LibraryController::scanningChanged);
+    connect(&m_manager, &core::LibraryManager::scanDeferredChanged, this,
+            &LibraryController::scanDeferredChanged);
     connect(&m_manager, &core::LibraryManager::progressChanged, this,
             &LibraryController::progressChanged);
     connect(&m_manager, &core::LibraryManager::lastReportChanged, this,
@@ -79,6 +81,10 @@ bool LibraryController::hasFolders() const {
 
 bool LibraryController::scanning() const {
     return m_manager.isScanning();
+}
+
+bool LibraryController::scanDeferred() const {
+    return m_manager.scanDeferred();
 }
 
 int LibraryController::scannedCount() const {

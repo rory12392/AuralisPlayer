@@ -152,23 +152,24 @@ Item {
             return [{ tag: "960 寬", width: 960 }, { tag: "1600 寬", width: 1600 }]
         }
 
-        // 窄版不擠壞：音量在視窗內、不和輸出按鈕重疊，中段還有地方放曲名
+        // 窄版不擠壞：音量在視窗內、不和右邊的佇列按鈕重疊，中段還有地方放曲名
         function test_layout(data) {
             root.width = data.width
+            waitForPolish(shell.Window.window)
             const area = item("volumeArea")
-            const slot = item("outputSlot")
+            const queue = item("queueButton")
             const slider = item("volumeSlider")
             const right = area.mapToItem(shell, area.width, 0).x
             const left = area.mapToItem(shell, 0, 0).x
-            const slotRight = slot.mapToItem(shell, slot.width, 0).x
+            const queueLeft = queue.mapToItem(shell, 0, 0).x
             verify(right <= root.width, "音量超出視窗：" + right)
-            verify(slotRight <= left, "輸出按鈕（到 %1）和音量（從 %2）重疊".arg(slotRight).arg(left))
+            verify(right <= queueLeft, "音量（到 %1）和佇列按鈕（從 %2）重疊".arg(right).arg(queueLeft))
             verify(slider.width >= 48)
             verify(slider.height >= 24)
             const title = item("titleText")
             verify(title.width > 0)
             const titleRight = title.mapToItem(shell, title.width, 0).x
-            verify(titleRight <= slot.mapToItem(shell, 0, 0).x)
+            verify(titleRight <= left)
         }
     }
 }

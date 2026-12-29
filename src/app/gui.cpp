@@ -6,39 +6,93 @@
 #include "library/open_paths.h"
 #include "modules/core_services.h"
 #include "modules/module_manager.h"
+#include "palette/core_commands.h"
+#include "palette/palette_controller.h"
 #include "play_entry.h"
+#include "playback/playback_activity.h"
 #include "self_check.h"
+#include "settings/low_interference_settings.h"
 #include "settings/output_settings.h"
 #include "settings/ui_scale.h"
 #include "settings/ui_scale_controller.h"
 #include "settings/volume_settings.h"
 #include "shell/core_bindings.h"
 #include "shell/library_controller.h"
+#include "shell/low_interference_controller.h"
 #include "shell/open_files_controller.h"
 #include "shell/output_controller.h"
 #include "shell/player_controller.h"
 #include "shell/plugins_controller.h"
 #include "shell/queue_model.h"
 #include "shell/shell_state.h"
+#include "shell/signal_status_controller.h"
 #include "single_instance.h"
+#include "smoothness_bench.h"
 #include "soak.h"
 #include "theme/theme_controller.h"
 
 #include <QGuiApplication>
 #include <QLoggingCategory>
+#include <QPointer>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QStyleHints>
 #include <QThread>
+#include <QTimer>
 #include <QUrlQuery>
 
 #include <cstdio>
+#include <functional>
 #include <memory>
+#include <optional>
+#include <utility>
 
 Q_LOGGING_CATEGORY(lcGui, "auralis.app")
 
 namespace auralis::app {
+
+namespace {
+
+/// 低干擾播放（US-32）：設定、播放活動與系統層接到 QML 單例 LowInterference 與播放服務。
+/// background 在一般啟動時建立（離開播放 10 秒後才恢復背景工作），要活到主視窗關閉。
+void connectLowInterference(const GuiOptions& options, core::CoreServices& services,
+                            std::optional<core::PlaybackActivity>& background) {
+    auto* controller = ui::detail::lowInterference();
+    std::function<void(bool, qint64)> setMemoryPlayback; // 自我檢查與截圖不接
+    if (options.systemGuard != nullptr) {
+        background.emplace(services.playback, ui::LowInterferenceController::kReleaseDelay);
+        setMemoryPlayback = [&playback = services.playback](bool on, qint64 limitBytes) {
+            playback.setMemoryPlayback(on, limitBytes);
+        };
+    }
+    controller->attach({.settings = options.lowInterference,
+                        .playback = &services.playback,
+                        .signalStatus = ui::detail::signalStatus(),
+                        .guard = options.systemGuard,
+                        .system = options.systemActivity,
+                        .background = background ? &*background : nullptr,
+                        .setMemoryPlayback = std::move(setMemoryPlayback)});
+    // 控制器掛在 services 底下，和播放服務誰先解構不一定
+    services.playback.setLowInterferenceSource(
+        [guarded = QPointer(controller)](LowInterferenceStatus& status) {
+            if (guarded) {
+                guarded->fillStatus(status);
+            }
+        });
+    services.ui.addCommand(controller->modeCommand());
+
+    // 緩衝大小（AC-32-2）：啟動時套用，之後改了由播放服務從目前位置重開裝置
+    const auto applyBuffering = [settings = options.lowInterference,
+                                 &playback = services.playback] {
+        playback.setBuffering(settings->decodeAheadMs(), settings->deviceBufferMs());
+    };
+    QObject::connect(options.lowInterference, &core::LowInterferenceSettings::changed,
+                     &services.playback, applyBuffering);
+    applyBuffering();
+}
+
+} // namespace
 
 int runGui(const GuiOptions& options, core::CoreServices& services, core::ModuleManager& modules,
            const QString& settingsPath, const QElapsedTimer& sinceStart) {
@@ -103,6 +157,10 @@ int runGui(const GuiOptions& options, core::CoreServices& services, core::Module
     ui::PlayerController::setInstance(&player);
     ui::OutputController::setInstance(&output);
     ui::bindCoreServices(services);
+    std::optional<core::PlaybackActivity> backgroundActivity;
+    connectLowInterference(options, services, backgroundActivity);
+    ui::registerCoreCommands(services.ui, services.navigator, services.notifier, output, library,
+                             theme);
     // 面板頁籤的順序：正在播放、歌詞、佇列（order 小的在前）
     services.ui.addPanel({QStringLiteral("panel/now-playing"), QObject::tr("正在播放"),
                           QUrl(QStringLiteral("qrc:/qt/qml/Auralis/Ui/shell/NowPlayingPanel.qml")),
@@ -111,10 +169,18 @@ int runGui(const GuiOptions& options, core::CoreServices& services, core::Module
                           QUrl(QStringLiteral("qrc:/qt/qml/Auralis/Ui/shell/QueuePanel.qml")), 30});
     services.ui.addPage({QStringLiteral("welcome"), QObject::tr("加入音樂資料夾"),
                          QUrl(QStringLiteral("qrc:/qt/qml/Auralis/Ui/shell/WelcomePage.qml")), 0});
-    // 登記後側欄底部出現「設定」，模組用 addSettingsSection 加區塊
-    services.ui.addPage({QStringLiteral("settings"), QObject::tr("設定"),
-                         QUrl(QStringLiteral("qrc:/qt/qml/Auralis/Ui/shell/SettingsPage.qml")),
-                         900});
+    // 訊號頁（S-22）的升頻外掛名稱：關閉時處理器鏈沒有轉換器
+    ui::detail::signalStatus()->setUpsamplerSource([&services] {
+        const auto converter = services.processors.rateConverter().converter;
+        return converter ? converter->name() : QString();
+    });
+    services.ui.addTopTab({QStringLiteral("signal"), QObject::tr("訊號"),
+                           QUrl(QStringLiteral("qrc:/qt/qml/Auralis/Ui/shell/SignalPage.qml")),
+                           10});
+    // 上排分頁「設定」，模組用 addSettingsSection 加區塊（order 20 留給統計）
+    services.ui.addTopTab({QStringLiteral("settings"), QObject::tr("設定"),
+                           QUrl(QStringLiteral("qrc:/qt/qml/Auralis/Ui/shell/SettingsPage.qml")),
+                           30});
 #ifdef AURALIS_DEV_UI
     services.ui.addPage({QStringLiteral("dev/ui"), QObject::tr("元件展示"),
                          QUrl(QStringLiteral("qrc:/qt/qml/Auralis/Ui/dev/DevUiPage.qml")), 1000});
@@ -122,8 +188,13 @@ int runGui(const GuiOptions& options, core::CoreServices& services, core::Module
 
     QQmlApplicationEngine engine;
     // 封面：image://cover/<key>（引擎擁有提供者）
-    engine.addImageProvider(QLatin1String(CoverService::kImageProviderId),
-                            new core::CoverImageProvider(services.covers));
+    auto* covers = new core::CoverImageProvider(services.covers);
+    engine.addImageProvider(QLatin1String(CoverService::kImageProviderId), covers);
+    // 暫緩背景工作時封面一張一張讀（AC-32-3）。提供者跟著引擎解構，之後就不再通知它
+    auto* lowInterference = ui::detail::lowInterference();
+    QObject::connect(
+        lowInterference, &ui::LowInterferenceController::frameRateLimitChanged, covers,
+        [covers, lowInterference] { covers->setThrottled(lowInterference->deferring()); });
     engine.loadFromModule(QStringLiteral("Auralis.App"), QStringLiteral("Main"));
     auto* window = engine.rootObjects().isEmpty()
                        ? nullptr
@@ -210,7 +281,8 @@ int runGui(const GuiOptions& options, core::CoreServices& services, core::Module
         services.windowMode.setAlternateWindow(
             QUrl(QStringLiteral("qrc:/qt/qml/Auralis/Ui/dev/DevUiPage.qml")));
     }
-    demoQueue = page == QLatin1String("shell") && params.contains(QStringLiteral("queue"));
+    demoQueue = (page == QLatin1String("shell") || page == QLatin1String("signal")) &&
+                params.contains(QStringLiteral("queue"));
     if (demoQueue) {
         // &output=open：截圖前打開輸出面板（S-14）
         const bool openOutput =
@@ -230,21 +302,58 @@ int runGui(const GuiOptions& options, core::CoreServices& services, core::Module
     } else if (!options.benchAlbumWall.isEmpty()) {
         // 封面牆捲動量測（AC-10-2）：資料夾掃描完再量，結果交給 main 印進自我檢查的 JSON
         demoQueue = true;
-        startDemoLibrary(services, library, options.benchAlbumWall, [window, options] {
+        startDemoLibrary(services, library, options.benchAlbumWall, false, [window, options] {
             startAlbumWallBench(window, [options](QJsonObject result) {
                 *options.benchResult = std::move(result);
                 QCoreApplication::exit(0);
             });
         });
+    } else if (!options.smoothness.library.isEmpty()) {
+        // 介面流暢度量測（AC-37-8）
+        demoQueue = true;
+        startDemoLibrary(services, library, options.smoothness.library, false,
+                         [window, &services, options, &sinceStart] {
+                             startSmoothnessBench(window, services, options.smoothness, sinceStart,
+                                                  [options](QJsonObject result) {
+                                                      *options.benchResult = std::move(result);
+                                                      QCoreApplication::exit(0);
+                                                  });
+                         });
     } else if (params.contains(QStringLiteral("library"))) {
         // 歡迎畫面與設定頁的截圖：先加入資料夾、掃描完再截
+        // （&state=scanning：還在掃描時就截）
         demoQueue = true;
         startDemoLibrary(services, library, params.value(QStringLiteral("library")).toString(),
+                         params.value(QStringLiteral("state")).toString() ==
+                             QLatin1String("scanning"),
                          [options, screenshot] {
                              if (!options.screenshotPage.isEmpty()) {
                                  screenshot();
                              }
                          });
+    } else if (params.contains(QStringLiteral("search")) && !options.screenshotPage.isEmpty()) {
+        // 所有曲目的搜尋結果：和指令面板的「顯示全部結果」同一條路
+        demoQueue = true;
+        services.searchHub.search(params.value(QStringLiteral("search")).toString(), 1);
+        services.searchHub.showAll(QStringLiteral("library"));
+        QTimer::singleShot(1000, window, screenshot);
+    } else if (params.contains(QStringLiteral("palette")) && !options.screenshotPage.isEmpty()) {
+        // 指令面板（S-23）：&palette=<文字>，再加 &level=2 時執行第一筆（進第二層）
+        demoQueue = true;
+        auto* palette = ui::detail::palette();
+        palette->open(params.value(QStringLiteral("palette")).toString());
+        const bool enter = params.contains(QStringLiteral("level"));
+        QTimer::singleShot(1500, window, [palette, enter, window, screenshot] {
+            if (enter) {
+                palette->activate();
+            }
+            QTimer::singleShot(1000, window, screenshot);
+        });
+    }
+#endif
+#ifdef AURALIS_DEV_BUILD
+    if (options.playbackBench.seconds > 0) {
+        startPlaybackBench(window, services, options, settingsPath); // AC-32-7
     }
 #endif
     if (options.instance != nullptr) {

@@ -13,6 +13,14 @@ public:
     QString name() const override;
     QStringList extensions() const override;
     Result<std::unique_ptr<IAudioSource>> open(const QString& path) override;
+    bool acceptsContent() const override { return true; }
+    Result<std::unique_ptr<IAudioSource>>
+    openContent(const QString& path, std::shared_ptr<const FileContent> content) override;
+
+private:
+    /// 擋下協定路徑、開啟、失敗時寫日誌；content 是空的時從檔案開。
+    static Result<std::unique_ptr<IAudioSource>>
+    openChecked(const QString& path, const std::shared_ptr<const FileContent>& content);
 };
 
 } // namespace auralis::core

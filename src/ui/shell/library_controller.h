@@ -36,6 +36,8 @@ class LibraryController : public QObject {
     /// 音樂庫的曲目總數；還沒查好時是 -1。
     Q_PROPERTY(int trackCount READ trackCount NOTIFY foldersChanged)
     Q_PROPERTY(bool scanning READ scanning NOTIFY scanningChanged)
+    /// 掃描在播放中被暫緩（AC-32-3）：scanning 仍是 true，但不顯示成執行中。
+    Q_PROPERTY(bool scanDeferred READ scanDeferred NOTIFY scanDeferredChanged)
     Q_PROPERTY(int totalCount READ totalCount NOTIFY progressChanged)
     /// 0 到 1；總數還不知道時是 0。
     Q_PROPERTY(qreal progress READ progress NOTIFY progressChanged)
@@ -57,6 +59,7 @@ public:
     bool hasFolders() const;
     int trackCount() const { return m_trackCount; }
     bool scanning() const;
+    bool scanDeferred() const;
     int scannedCount() const;
     int totalCount() const;
     qreal progress() const;
@@ -93,6 +96,7 @@ public:
 signals:
     void foldersChanged();
     void scanningChanged();
+    void scanDeferredChanged();
     void progressChanged();
     void addedPathChanged();
     void reportChanged();

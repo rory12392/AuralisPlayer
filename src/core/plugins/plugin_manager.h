@@ -42,6 +42,15 @@ struct PluginInspection {
     /// 能不能匯入；不能時 reason 寫原因（寫給使用者看）。
     bool importable = false;
     QString reason;
+    /// 第三方外掛檢視當時的資料夾雜湊（pluginFolderDigest）；官方外掛與不能匯入時是空的。
+    /// 使用者確認後原樣帶回（PluginConfirmation），匯入時內容不同就拒絕（P-140）。
+    QByteArray digest;
+};
+
+/// 使用者在警告框確認的是哪一份第三方外掛：inspectPlugin 給的 id 與 digest。
+struct PluginConfirmation {
+    QString id;
+    QByteArray digest;
 };
 
 /// 外掛管理：使用者的外掛放在 <資料夾>\plugins\<id>\（plugin.json＋DLL）；隨主程式安裝的官方外掛
@@ -63,6 +72,13 @@ public:
     PluginManager(QString dataDir, QString settingsPath, QString appVersion,
                   std::vector<OfficialPlugin> official, QString builtinDir = {});
 
+    /// 只觀察（loadAll 前呼叫；P-135）：同一個資料夾已有主程式在執行時，自我檢查、截圖等一次性
+    /// 模式用。不套用待辦、不收殘留的當掉標記、不寫也不刪任何標記；驗證與載入照舊。
+    void setObserveOnly() {
+        m_observeOnly = true;
+        m_crash.setObserveOnly();
+    }
+
     /// 套用待辦、驗證並載入；已啟用的外掛加進 registry。只呼叫一次。
     void loadAll(PluginRegistryImpl& registry);
 
@@ -78,10 +94,14 @@ public:
     /// 不是官方 id 的（第三方）要帶 thirdPartyConfirmed（使用者看過警告並確認），沒帶就拒絕；
     /// 確認後複製整個外掛資料夾，並把複製後那份的檔案清單寫進 trust.json（T-176）。
     /// 官方 id 不看 thirdPartyConfirmed，一律比對官方雜湊。
+    /// thirdPartyConfirmed 是 true 時確認的是「現在的內容」：有確認畫面的呼叫端要用下面那個。
     Result<bool> importPlugin(const QString& manifestPath, bool thirdPartyConfirmed = false);
+    /// 使用者在警告框確認後的匯入：id 或資料夾內容和 confirmed 不同時回錯、什麼都不寫（P-140）。
+    Result<bool> importPlugin(const QString& manifestPath, const PluginConfirmation& confirmed);
     /// 重新確認已安裝的第三方外掛（「檔案已變更」時，使用者看過警告並確認）：重算資料夾的
-    /// 檔案清單寫回 trust.json，重新啟動後載入。官方 id、沒有安裝的 id 回錯（T-176）。
-    Result<bool> reconfirmPlugin(const QString& id);
+    /// 檔案清單寫回 trust.json，重新啟動後載入。官方 id、沒有安裝的 id 回錯（T-176）；
+    /// 內容和 confirmed 不同時也回錯、什麼都不寫（P-140）。
+    Result<bool> reconfirmPlugin(const PluginConfirmation& confirmed);
     /// 移除：重新啟動時刪掉外掛資料夾（還沒安裝的匯入直接刪掉）；trust.json 裡那一筆馬上刪。
     Result<bool> remove(const QString& id);
     /// 停用或啟用（記在停用清單）。啟用時也清掉自動停用（當掉偵測，T-177）。
@@ -89,10 +109,13 @@ public:
 
     /// 當掉偵測（AC-25-3，T-177）：模組都啟動完（模組建立外掛物件之後）呼叫，刪掉初始化標記。
     void modulesStarted();
-    /// 播放狀態變成播放中（true）或停止、暫停、結束（false）時在 UI 執行緒呼叫：播放中時把
-    /// 這次載入的第三方外掛記進播放中標記，其他時候刪掉。沒有載入第三方外掛時什麼都不寫。
+    /// 要開始播放（true，外掛啟動之前）或引擎停好（false）時在 UI 執行緒呼叫：true 時把這次載入的
+    /// 第三方外掛記進播放中標記，回傳時已經寫好；false 時刪掉。沒有載入第三方外掛時什麼都不寫。
     /// 程式正常結束前也呼叫一次 false。
     void setPlaying(bool playing);
+    /// Windows 工作階段真的要結束（登出、關機；P-132）時呼叫：刪掉播放中標記，之後不再寫
+    /// （程式隨時會被系統結束，那不是外掛當掉）。
+    void sessionEnding();
     /// 這次啟動新被自動停用的第三方外掛（loadAll 之後；給主視窗的通知）。
     QList<AutoDisabledPlugin> newlyAutoDisabled() const { return m_newlyAutoDisabled; }
 
@@ -117,9 +140,18 @@ private:
     QString checkTrust(const QString& folder, const QString& id, const QString& dll,
                        QByteArray& dllHash) const;
     /// 匯入前的檢查（檢視與匯入共用）：能匯入時回傳空字串，否則回傳原因。
-    QString importProblem(const QString& sourceDir, const PluginManifest& manifest) const;
-    /// 第三方外掛的匯入（已確認）：複製整個資料夾、寫 trust.json。
-    Result<bool> importThirdParty(const QString& sourceDir, const PluginManifest& manifest);
+    /// 第三方外掛能匯入時把資料夾的檔案清單放進 files（官方外掛不動它）。
+    QString importProblem(const QString& sourceDir, const PluginManifest& manifest,
+                          PluginFileHashes& files) const;
+    /// importPlugin 的實作；confirmed 是 nullptr 時不比對內容。
+    Result<bool> importFolder(const QString& manifestPath, bool thirdPartyConfirmed,
+                              const PluginConfirmation* confirmed);
+    /// 第三方外掛的匯入（已確認）：複製整個資料夾、寫 trust.json。source 是確認的那份清單。
+    /// limits 只有測試會給：確認之後才變大的檔案，複製時也要停在上限。
+    Result<bool> importThirdParty(const QString& sourceDir, const PluginManifest& manifest,
+                                  const PluginFileHashes& source,
+                                  const PluginSizeLimits& limits = {});
+    friend struct PluginManagerTestAccess;
     QByteArray officialHash(const QString& id) const;
     /// id 和某個官方 id 只差大小寫時回傳原因（NTFS 不分大小寫，會撞同一個資料夾；T-188），
     /// 否則空字串。這種 id 匯入、重新確認、載入、待安裝都拒絕，不當成第三方。
@@ -150,6 +182,8 @@ private:
     /// 這次載入成功的第三方外掛（id＋資料夾雜湊），寫標記用。
     QList<PluginMark> m_activeThirdParty;
     QList<AutoDisabledPlugin> m_newlyAutoDisabled;
+    bool m_observeOnly = false;
+    bool m_sessionEnding = false;
 };
 
 } // namespace auralis::core

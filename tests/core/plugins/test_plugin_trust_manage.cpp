@@ -147,7 +147,7 @@ TEST_CASE("AC-25-2：檔案已變更的第三方外掛重新確認後，重新�
         PluginRegistryImpl registry;
         manager.loadAll(registry);
         REQUIRE(findStatus(manager.list(), id)->state == PluginStatus::State::FileChanged);
-        const auto result = manager.reconfirmPlugin(id);
+        const auto result = manager.reconfirmPlugin(fixture.confirmation(id));
         REQUIRE(result.hasValue());
         CHECK(result.value());
         CHECK(findStatus(manager.list(), id)->pending == PluginStatus::Pending::Enable);
@@ -169,7 +169,7 @@ TEST_CASE("AC-25-2：trust.json 損毀時重新確認先另存備份再寫新的
     auto manager = fixture.manager();
     PluginRegistryImpl registry;
     manager.loadAll(registry);
-    REQUIRE(manager.reconfirmPlugin(id).hasValue());
+    REQUIRE(manager.reconfirmPlugin(fixture.confirmation(id)).hasValue());
     CHECK(trustOf(fixture).state == PluginTrust::State::Ok);
     CHECK(trustOf(fixture).plugins.contains(id));
     const QStringList backups =
@@ -189,15 +189,16 @@ TEST_CASE("AC-25-4：官方 id 不能走第三方的匯入與重新確認") {
     CHECK(imported.error().message.contains(QStringLiteral("不是這個版本的官方外掛")));
     fixture.install(id, QStringLiteral("error"),
                     PluginFixture::manifest(id, QStringLiteral("offapi.dll")), false);
-    CHECK_FALSE(manager.reconfirmPlugin(id).hasValue());
+    CHECK_FALSE(manager.reconfirmPlugin(fixture.confirmation(id)).hasValue());
     CHECK(trustOf(fixture).state == PluginTrust::State::Missing);
 }
 
 TEST_CASE("AC-25-2：重新確認沒有安裝的外掛時回錯") {
     PluginFixture fixture(QStringLiteral("trust-reconfirm-none"));
     auto manager = fixture.manager();
-    CHECK_FALSE(manager.reconfirmPlugin(QStringLiteral("nothing")).hasValue());
-    CHECK_FALSE(manager.reconfirmPlugin(QStringLiteral("..")).hasValue());
+    const QByteArray digest(64, 'a');
+    CHECK_FALSE(manager.reconfirmPlugin({QStringLiteral("nothing"), digest}).hasValue());
+    CHECK_FALSE(manager.reconfirmPlugin({QStringLiteral(".."), digest}).hasValue());
 }
 
 TEST_CASE("AC-25-2：移除第三方外掛時 trust.json 那一筆一起刪") {

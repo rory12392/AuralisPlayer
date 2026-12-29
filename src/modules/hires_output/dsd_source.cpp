@@ -134,6 +134,19 @@ private:
     qint64 m_loadedGroup = -1;
 };
 
+/// 依副檔名解析檔頭，建立音源；檔案與記憶體共用。
+Result<std::unique_ptr<IAudioSource>> openParsed(const QString& path,
+                                                 std::unique_ptr<DsdFile> file) {
+    const bool dff = path.endsWith(QStringLiteral(".dff"), Qt::CaseInsensitive);
+    auto info = dff ? parseDffHeader(*file) : parseDsfHeader(*file);
+    if (!info) {
+        return info.error();
+    }
+    return std::unique_ptr<IAudioSource>(std::make_unique<DsdSource>(
+        std::move(file), info.value(),
+        dff ? DsdSource::Layout::DffInterleaved : DsdSource::Layout::DsfBlocks));
+}
+
 } // namespace
 
 QString DsdSourceFactory::name() const {
@@ -149,14 +162,16 @@ Result<std::unique_ptr<IAudioSource>> DsdSourceFactory::open(const QString& path
     if (!file) {
         return file.error();
     }
-    const bool dff = path.endsWith(QStringLiteral(".dff"), Qt::CaseInsensitive);
-    auto info = dff ? parseDffHeader(*file.value()) : parseDsfHeader(*file.value());
-    if (!info) {
-        return info.error();
+    return openParsed(path, std::move(file).value());
+}
+
+Result<std::unique_ptr<IAudioSource>>
+DsdSourceFactory::openContent(const QString& path, std::shared_ptr<const FileContent> content) {
+    if (!content) {
+        return Error{QStringLiteral("沒有檔案內容"), 0,
+                     QStringLiteral("DsdSourceFactory::openContent")};
     }
-    return std::unique_ptr<IAudioSource>(std::make_unique<DsdSource>(
-        std::move(file).value(), info.value(),
-        dff ? DsdSource::Layout::DffInterleaved : DsdSource::Layout::DsfBlocks));
+    return openParsed(path, DsdFile::fromContent(std::move(content)));
 }
 
 } // namespace auralis::mod::out

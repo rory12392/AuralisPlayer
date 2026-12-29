@@ -323,6 +323,29 @@ Item {
             compare(lastCall(), "playAt 2")
         }
 
+        // T-243（S-13）：曲名自己一行、用到長度欄之前的整個寬度，藝人在它下面；列高與報讀的名稱不變
+        function test_queue_title_above_artist() {
+            nowPlayingProbe.setTrack(1, "測試藝人")
+            fakePlayback.reset(9, 0)
+            const row = item("queueList").itemAtIndex(8) // 前面的測試沒查過這首
+            tryVerify(() => findChild(row, "trackArtistLine") !== null)
+            const artist = findChild(row, "trackArtistLine")
+            const title = findChild(row, "trackCell_title")
+            const duration = findChild(row, "trackCell_duration")
+            tryCompare(artist, "text", "測試藝人")
+            compare(findChild(row, "trackCell_artist"), null)
+            compare(row.height, Theme.rowHeight)
+            const x = target => target.mapToItem(row, 0, 0).x
+            compare(x(title) + title.width + Theme.space3, x(duration))
+            compare(artist.width, title.width)
+            const lineTop = title.mapToItem(row, 0, title.topPadding).y + title.baselineOffset - title.font.pixelSize
+            verify(lineTop >= 0, "曲名超出列")
+            const artistTop = artist.mapToItem(row, 0, 0).y
+            verify(artistTop >= title.mapToItem(row, 0, title.baselineOffset).y, "藝人沒有在曲名下面")
+            verify(artistTop + artist.height <= row.height, "藝人超出列")
+            nowPlayingProbe.setTrack(0, "")
+        }
+
         function test_queue_drag_handle_reorder() {
             fakePlayback.reset(5, 0)
             const list = item("queueList")

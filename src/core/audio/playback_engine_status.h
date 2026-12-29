@@ -18,6 +18,10 @@ struct PlaybackEngineStatus {
     /// 後端回報的裝置實際格式。
     AudioFormat deviceFormat;
     QString backend;
+    /// 裝置緩衝的實際長度（毫秒；後端不知道時用 render() 的框數推算，還沒要過資料時 -1），
+    /// 與有沒有因為裝置不接受要求的長度而退回裝置預設。
+    double deviceBufferMs = -1;
+    bool deviceBufferFellBack = false;
     bool bitPerfect = true;
     /// 不是位元完美時改變訊號的原因，照處理順序（T-194）：DSD 轉 PCM（在處理器之前）、處理器、
     /// 升頻或調變、音量，最後是輸出端的原因（浮點轉整數、共享模式）。
@@ -37,8 +41,13 @@ struct PlaybackEngineStatus {
     QString volumeReason;
     /// 這首有沒有經取樣率轉換器、沒經的原因與來源／送出的取樣率（給畫面）。
     RateConversionStatus rate;
-    /// 經轉換器時的處理說明「升頻 44.1 → 352.8 kHz」（在 reasons 裡處理器之後、音量之前）。
+    /// 經轉換器時的處理說明「升頻 44.1 → 352.8 kHz」（在 reasons 裡處理器之後、音量之前）；
+    /// DSD 重新調變「DSD64 → PCM 352.8 kHz → DSD256（重新調變）」從 DSD 轉 PCM 開始，在最前面。
     QString rateReason;
+    /// 轉換的內容「44.1 → 352.8 kHz」、「DSD64」（狀態快照用）；沒轉換時為空。
+    QString rateDetail;
+    /// 作用中的處理器，照處理順序（文字同 reasons 裡的；status() 填）。
+    QStringList processors;
 };
 
 } // namespace auralis::core

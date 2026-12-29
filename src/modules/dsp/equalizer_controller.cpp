@@ -49,6 +49,8 @@ EqualizerController::EqualizerController(ModuleSettings& settings, PlaybackServi
     reload();
     connect(&m_playback, &PlaybackService::outputStatusChanged, this,
             &EqualizerController::refreshInput);
+    connect(&m_playback, &PlaybackService::rateConversionChanged, this,
+            &EqualizerController::refreshInput);
     connect(&m_playback, &PlaybackService::stateChanged, this, &EqualizerController::refreshInput);
     refreshInput();
 }
@@ -91,8 +93,8 @@ void EqualizerController::reload() {
 void EqualizerController::applyToPlayback() {
     m_shared->publish(m_values);
     m_shared->setEnabled(m_enabled);
-    // 處理器在寫進環形緩衝（約 0.5 秒）之前執行，所以要「0.2 秒內聽得到」（AC-21-6）還要請引擎
-    // 收回緩衝尾端重做。先發佈設定再請求；連續請求由核心合併，拖曳時不用自己節流
+    // 處理器在寫進環形緩衝（長度照解碼超前設定，0.5–2 秒）之前執行，所以要「0.2 秒內聽得到」
+    // （AC-21-6）還要請引擎收回緩衝尾端重做。先發佈設定再請求；連續請求由核心合併，拖曳時不用自己節流
     if (m_processors != nullptr) {
         m_processors->requestRedo();
     }
@@ -303,7 +305,8 @@ void EqualizerController::refreshInput() {
     EqInput input = m_input;
     if (m_playback.state() == PlaybackService::State::Stopped) {
         input = {};
-    } else if (const auto current = eqInputFromStatus(m_playback.outputStatus())) {
+    } else if (const auto current =
+                   eqInputFromStatus(m_playback.outputStatus(), m_playback.rateConversion())) {
         input = *current;
     }
     if (!(input == m_input)) {

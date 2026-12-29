@@ -28,6 +28,12 @@ public:
     QQuickImageResponse* requestImageResponse(const QString& id,
                                               const QSize& requestedSize) override;
 
+    /// 播放中暫緩背景工作時一次只讀一個封面（AC-32-3）：看得到的照常出現，只是一張一張來。
+    /// 正在讀的讀完。只在 UI 執行緒呼叫。
+    void setThrottled(bool throttled);
+    /// 現在同時讀幾個（測試用）。
+    int threadLimit() const { return m_pool.maxThreadCount(); }
+
 private:
     CoverServiceImpl& m_covers;
     std::shared_ptr<JobGate> m_gate;

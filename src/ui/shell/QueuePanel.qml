@@ -127,7 +127,9 @@ Item {
                 activeFocusOnTab: false
                 focusPolicy: Qt.NoFocus
                 highlighted: entry.ListView.isCurrentItem && list.activeFocus
-                columns: [{ id: "title", title: qsTr("曲名"), weight: 3 }, { id: "artist", title: qsTr("藝人"), weight: 2 },
+                // 面板窄：藝人放在曲名下面，曲名用得到整個寬度
+                artistBelow: true
+                columns: [{ id: "title", title: qsTr("曲名"), weight: 1 },
                           { id: "duration", title: qsTr("長度"), width: 48, align: "right" }]
                 title: entry.title
                 artist: entry.artist

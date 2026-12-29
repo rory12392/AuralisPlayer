@@ -19,7 +19,7 @@ namespace auralis::mod::lyr {
 
 /// 全螢幕正在播放（S-15）的底色（AC-17-2，DESIGN §2.3「全螢幕底色」）：封面主色（0xRRGGBB）轉 HSL，
 /// 明度壓到 ≤ 0.10、飽和度壓到 ≤ 0.40（色相不變、已經夠暗的不提亮），回傳「#rrggbb」。
-/// 沒有封面或取色失敗（nullopt）時是 #050505。純計算，任何執行緒。
+/// 沒有封面或取色失敗（nullopt）時是 #060607。純計算，任何執行緒。
 QString backdropColor(std::optional<quint32> rgb);
 
 /// 依目前曲目的封面算全螢幕底色。取主色（CoverService::dominantColor，會讀檔與解碼）在 JobRunner
@@ -37,7 +37,7 @@ public:
 
     /// 開始算這首的底色；前一個還沒結束的工作取消。
     void load(const TrackRef& track);
-    /// 沒有在聽的曲目：取消工作，底色回到 #050505。
+    /// 沒有在聽的曲目：取消工作，底色回到 #060607。
     void clear();
     /// 模組停止時（P-LYR-10）：取消並等送出的工作都結束（最多 timeoutMs 毫秒），之後不再碰
     /// 音樂庫與封面服務，也不再送結果；之後才開始的工作直接結束。之後只能解構。

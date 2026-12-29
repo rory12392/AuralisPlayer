@@ -155,9 +155,9 @@ TEST_CASE("接線：無縫接續時下一首套用下一首的增益（音軌模
     };
     ProcessorChainImpl chain;
     chain.add(std::make_shared<ReplayGainProcessorFactory>(settings, lookup, nullptr));
-    PlaybackEngine engine(chain);
     RefTrackList next;
     next.add(second, 2);
+    PlaybackEngine engine(chain);
     engine.setNextTrackProvider(&next);
     CaptureBackend capture(fastCapture());
     EngineTrack start{std::make_unique<MemorySource>(kFormat, constantSignal()), 0, -1, 1};

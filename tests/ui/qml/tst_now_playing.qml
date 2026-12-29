@@ -96,6 +96,13 @@ Item {
             compare(Navigator.currentPage, "library")
             compare(Navigator.params.tab, "artists")
             compare(Navigator.params.artist, "測試藝人")
+            // 每次帶不同的 request：再按一次同一位也是新的一次（T-205）
+            const request = Navigator.params.request
+            verify(request !== undefined)
+            wait(5)
+            keyClick(Qt.Key_Return)
+            verify(Navigator.params.request !== request)
+            verify(Navigator.back())
 
             // 換到不在音樂庫專輯裡的曲目：兩個都不能點（先回到專輯頁，才看得出點了沒開藝人頁）
             verify(Navigator.back())

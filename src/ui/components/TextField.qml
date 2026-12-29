@@ -52,7 +52,7 @@ Item {
                     visible: input.length === 0 && input.preeditText.length === 0
                     anchors.verticalCenter: parent.verticalCenter
                     text: input.placeholderText
-                    font: Theme.body
+                    font: Theme.bodyMedium
                     color: control.enabled ? Theme.inkMuted : Theme.inkFaint
                 }
                 Rectangle {

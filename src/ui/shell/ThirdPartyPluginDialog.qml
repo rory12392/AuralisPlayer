@@ -54,7 +54,7 @@ Dialog {
             Text {
                 objectName: "thirdPartyVersion"
                 text: dialog.request.version ?? ""
-                font: Theme.mono
+                font: Theme.monoSmall
                 color: Theme.ink
             }
             Text {
@@ -66,7 +66,7 @@ Dialog {
             Text {
                 objectName: "thirdPartyAbi"
                 text: String(dialog.request.abi ?? "")
-                font: Theme.mono
+                font: Theme.monoSmall
                 color: Theme.ink
             }
             Text {
@@ -80,7 +80,7 @@ Dialog {
                 objectName: "thirdPartyFolder"
                 width: fields.width - abiLabel.implicitWidth - fields.columnSpacing
                 text: dialog.request.folder ?? ""
-                font: Theme.mono
+                font: Theme.monoSmall
                 color: Theme.ink
                 elide: Text.ElideMiddle
                 Accessible.name: text
@@ -100,7 +100,7 @@ Dialog {
             width: parent.width
             text: qsTr("這個外掛不是 AuralisPlayer 官方的，來源沒有經過驗證。外掛和主程式有相同的權限，"
                        + "可以讀寫你的檔案、連上網路，不受本程式「只連線到 LRCLIB」的保證約束。")
-            font: Theme.body
+            font: Theme.bodyMedium
             color: Theme.inkMuted
             wrapMode: Text.Wrap
         }

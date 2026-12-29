@@ -48,7 +48,8 @@
 | 輸出：`createFactory` | UI 執行緒，模組啟動時 | 同上 |
 | 輸出：工廠的其他函式、後端的 `open`／`start`／`stop`／`close`／`playbackError`／`signalChange`／`deviceCaps`／`lastError`／`name`／`destroy` | 主程式的**非即時**執行緒；同一個物件同一時間只有一條執行緒 | 可以配置、I/O、呼叫 `log`，但不要長時間卡住（會擋住播放控制） |
 | 輸出：`AuralisRenderSource.render` | **外掛自己的即時音訊執行緒**（外掛去呼叫它） | [即時路徑規則](realtime.md) |
-| 處理器：`outputFormat`、各 `create`、`destroy`、`lastError` | 主程式的非即時執行緒 | 可以配置 |
+| 處理器：`outputFormat` | 主程式的非即時執行緒（不一定是同一條） | 可以配置。**可能和同一個外掛的 `create`、`process` 等其他函式同時進行**；主程式不會同時呼叫兩次 `outputFormat` |
+| 處理器：各 `create`、`destroy`、`lastError` | 主程式的非即時執行緒 | 可以配置 |
 | 處理器：`process`、`drain`、`reset`、`latencyFrames` | 解碼執行緒；同一個物件同一時間只有一條執行緒 | [即時路徑規則](realtime.md)：不配置、不加鎖、不 I/O、不丟例外 |
 | 處理器：`statusMessage` | UI 執行緒，約每秒一次 | **可能和同一個外掛的其他任何函式同時進行**，外掛自己讓它執行緒安全 |
 | `AuralisOutputFactoryParams.notice`（主程式提供） | 外掛在任何非即時執行緒呼叫 | 不要在音訊執行緒呼叫 |
@@ -67,6 +68,7 @@
 - **進入點回錯或丟例外**：這次不載入這個外掛，清單顯示原因（例：「外掛初始化失敗（錯誤碼 n）」）。
 - **能力表的函式回錯**：由接手的模組處理，例：輸出外掛 `createFactory` 失敗時不註冊這條輸出路徑；`open` 回 `FORMAT_NOT_SUPPORTED` 跳過這首；處理器的 `process` 回錯時主程式只停用這個外掛，其他處理照常、播放不中斷。
 - 錯誤訊息請透過 `lastError` 交出，主程式寫進日誌或顯示在介面。
+- **不可以呼叫 `exit`、`ExitProcess`**，或用其他方式結束行程：外掛和主程式在同一個行程，整個播放器會跟著結束，設定與日誌可能沒存完，行程也可能卡住關不掉。遇到無法繼續的錯誤時回傳錯誤碼。
 
 ### 當掉（存取違規、堆疊溢位、`abort` 等）
 

@@ -89,4 +89,8 @@ QQuickImageResponse* CoverImageProvider::requestImageResponse(const QString& id,
     return response;
 }
 
+void CoverImageProvider::setThrottled(bool throttled) {
+    m_pool.setMaxThreadCount(throttled ? 1 : kMaxThreads);
+}
+
 } // namespace auralis::core

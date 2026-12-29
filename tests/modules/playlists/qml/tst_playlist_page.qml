@@ -59,9 +59,52 @@ Item {
             compare(findChild(page, "playlistName").text, "通勤")
             compare(findChild(page, "playlistSummary").text, "0 首　0:00")
             verify(findChild(page, "playlistEmpty").visible)
+            // 沒有寬度時文字與按鈕畫不出來（T-237）
+            verify(findChild(page, "playlistEmpty").width >= Theme.panelWidth)
             // 空狀態的「匯入播放清單」（T-51）開開檔對話框
             compare(findChild(page, "playlistEmpty").actionText, "匯入播放清單")
             verify(!findChild(page, "playPlaylistButton").enabled)
+        }
+
+        // T-237（AC-37-1、AC-37-9）：頁首是標題、首數與總長、主要動作，下面一條 1px ink 線，再接清單；
+        // 960×640 的內容寬度（扣掉側欄）加上很長的名稱時，三個動作都還在頁面裡、不和標題重疊
+        function test_header_line_and_actions() {
+            const id = open(["a", "b"])
+            page.width = 960 - Theme.sidebarWidth
+            page.height = 440
+            verify(Playlists.rename(id, "一個名稱非常非常長、頁首一定放不下、要用省略號結尾的播放清單，再長一點"))
+            const title = findChild(page, "playlistName")
+            tryVerify(() => title.truncated)
+            // 改寬度後 Row 要到下一次 polish 才重排
+            waitForRendering(page)
+            const line = findChild(page, "playlistHeaderLine")
+            verify(line)
+            compare(line.height, Theme.hairline)
+            verify(Qt.colorEqual(line.color, Theme.ink))
+            compare(line.width, page.width - 2 * Theme.space6)
+            const lineY = line.mapToItem(page, 0, 0).y
+            const titleRight = title.mapToItem(page, title.width, 0).x
+            for (const name of ["playPlaylistButton", "exportPlaylistButton", "playlistMoreButton"]) {
+                const button = findChild(page, name)
+                const at = button.mapToItem(page, 0, 0)
+                verify(at.x > titleRight, name)
+                verify(at.x + button.width <= page.width - Theme.space6 + 0.5, name)
+                verify(at.y + button.height < lineY, name)
+            }
+            const summary = findChild(page, "playlistSummary")
+            verify(summary.mapToItem(page, 0, summary.height).y < lineY)
+            verify(list.mapToItem(page, 0, 0).y > lineY)
+
+            // 動作照舊：播放、匯出、更多選單兩項
+            findChild(page, "playlistMoreButton").clicked()
+            const menu = findChild(page, "playlistMoreMenu")
+            tryVerify(() => menu.opened)
+            compare(menu.itemAt(0).text, "重新命名")
+            compare(menu.itemAt(1).text, "刪除播放清單")
+            menu.close()
+            tryVerify(() => !menu.visible)
+            page.width = 900
+            page.height = 600
         }
 
         function test_missing_rows_use_file_name() {

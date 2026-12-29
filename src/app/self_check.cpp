@@ -33,18 +33,6 @@ constexpr int kBenchPollMs = 200;
 /// 每一幀捲動半列（約 1 萬 px／秒，快速捲動）。
 constexpr double kBenchStepRows = 0.5;
 
-QQuickItem* findItem(QQuickItem* root, const QString& name) {
-    if (root == nullptr || root->objectName() == name) {
-        return root;
-    }
-    for (QQuickItem* child : root->childItems()) {
-        if (QQuickItem* found = findItem(child, name)) {
-            return found;
-        }
-    }
-    return nullptr;
-}
-
 double rounded(double value) {
     return std::round(value * 10.0) / 10.0;
 }
@@ -198,6 +186,18 @@ struct AlbumWallBench {
 
 } // namespace
 
+QQuickItem* findItem(QQuickItem* root, const QString& name) {
+    if (root == nullptr || root->objectName() == name) {
+        return root;
+    }
+    for (QQuickItem* child : root->childItems()) {
+        if (QQuickItem* found = findItem(child, name)) {
+            return found;
+        }
+    }
+    return nullptr;
+}
+
 void startAlbumWallBench(QQuickWindow* window, std::function<void(QJsonObject)> done) {
     auto bench = std::make_shared<AlbumWallBench>();
     bench->window = window;
@@ -250,6 +250,30 @@ QJsonObject ffmpegBuildInfo() {
         {QStringLiteral("gpl"), flags.contains(QStringLiteral("--enable-gpl"))},
         {QStringLiteral("nonfree"), flags.contains(QStringLiteral("--enable-nonfree"))},
         {QStringLiteral("networkDisabled"), flags.contains(QStringLiteral("--disable-network"))}};
+}
+
+QJsonObject lowInterferenceJson(const core::LowInterferenceSettings& settings,
+                                core::PlaybackSystemGuard& guard) {
+    using Item = core::LowInterferenceSettings::Item;
+    using Guard = core::PlaybackSystemGuard;
+    // 先記下現在的狀態，再當場試
+    const Guard::Status status = guard.status();
+    const Guard::Probe probe = guard.probe();
+    const auto item = [&settings](Item key, const Guard::ItemStatus& now,
+                                  const Guard::ItemProbe& tried) {
+        return QJsonObject{{QStringLiteral("setting"), settings.setting(key)},
+                           {QStringLiteral("effective"), settings.effective(key)},
+                           {QStringLiteral("active"), now.active},
+                           {QStringLiteral("works"), tried.works},
+                           {QStringLiteral("error"), tried.error}};
+    };
+    return {{QStringLiteral("mode"), settings.mode()},
+            {QStringLiteral("powerThrottlingOff"),
+             item(Item::PowerThrottlingOff, status.powerThrottlingOff, probe.powerThrottlingOff)},
+            {QStringLiteral("preventSleep"),
+             item(Item::PreventSleep, status.preventSleep, probe.preventSleep)},
+            {QStringLiteral("raisePriority"),
+             item(Item::RaisePriority, status.raisePriority, probe.raisePriority)}};
 }
 
 void collectModuleErrors(SelfCheckReport& report) {
@@ -306,6 +330,12 @@ QByteArray toJson(const SelfCheckReport& report) {
     }
     if (report.albumWall) {
         root.insert(QStringLiteral("albumWall"), *report.albumWall);
+    }
+    if (report.smoothness) {
+        root.insert(QStringLiteral("smoothness"), *report.smoothness);
+    }
+    if (report.lowInterference) {
+        root.insert(QStringLiteral("lowInterference"), *report.lowInterference);
     }
     return QJsonDocument(root).toJson(QJsonDocument::Indented);
 }

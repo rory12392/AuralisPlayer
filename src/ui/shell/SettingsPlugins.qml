@@ -213,7 +213,7 @@ SettingsSection {
             Rectangle {
                 width: pluginRow.width
                 height: Theme.hairline
-                color: Theme.line
+                color: Theme.lineFaint
             }
         }
     }

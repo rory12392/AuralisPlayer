@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Templates as T
 
-// 側欄項目（介面規範 §3）：目前頁是 surfaceRaised 底；右側可放數量（等寬）；
+// 側欄項目（介面規範 §3）：目前頁是 surfaceRaised 底＋左側 3px amber 線；右側可放數量（等寬）；
 // 拖曳目標（dropTarget，例：曲目拖到播放清單上）是 surfaceRaised 底＋1px ink 框。
 T.ItemDelegate {
     id: control
@@ -47,7 +47,14 @@ T.ItemDelegate {
         border.width: control.dropTarget ? Theme.hairline : 0
         border.color: Theme.ink
         Behavior on color {
-            ColorAnimation { duration: Theme.motionState; easing.type: Easing.InOutQuad }
+            ColorAnimation { duration: Theme.motionState; easing.bezierCurve: Theme.easeStandard }
+        }
+        Rectangle {
+            objectName: "currentMark"
+            visible: control.current
+            anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+            width: 3 * Theme.hairline
+            color: Theme.amber
         }
         FocusFrame {
             anchors.margins: Theme.focusWidth

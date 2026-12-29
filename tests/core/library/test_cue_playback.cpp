@@ -70,8 +70,10 @@ Album makeAlbum(const QString& name, quint32 rate, quint16 bits) {
         encodeFile(dir + QStringLiteral("\\album.flac"), "flac", "flac", album.format, album.pcm);
     INFO(why.toStdString());
     REQUIRE(why.isEmpty());
+    REQUIRE(flushToDisk(dir + QStringLiteral("\\album.flac")));
     album.cuePath = dir + QStringLiteral("\\album.cue");
     writeBytes(album.cuePath, cueFixture(QStringLiteral("utf8-bom.cue")));
+    REQUIRE(flushToDisk(album.cuePath));
     return album;
 }
 

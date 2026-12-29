@@ -2,6 +2,7 @@
 #include "playback/playback_service_impl.h"
 
 #include <QLoggingCategory>
+#include <QScopeGuard>
 
 Q_DECLARE_LOGGING_CATEGORY(lcPlayback)
 
@@ -23,10 +24,17 @@ Result<bool> PlaybackServiceImpl::switchOutput(const OutputChoice& choice) {
     const bool resume = m_state == State::Playing || m_pendingEntry.has_value();
     const qint64 at = m_pendingEntry ? m_pendingOffset : m_positionMs;
     const auto current = m_pendingEntry ? m_pendingEntry : m_queue.current();
-    stopEngine();
+    // 開不了而停止時先不放掉內容：換回原本的輸出還要用
+    m_switchingOutput = true;
+    const auto finished = qScopeGuard([this] {
+        m_switchingOutput = false;
+        releaseMemory();
+    });
+    haltEngine();
     // 換輸出要同步回報成敗（設定頁與輸出面板照回傳值顯示），而且背景執行緒停好才能換後端，
     // 所以這裡等開始播放做完（換輸出是少數操作，開檔的等待留在這裡）
     waitForStart();
+    const PlaybackSession session = m_session;
     auto previous = std::move(m_backend);
     const OutputChoice previousChoice = m_choice;
     m_backend = std::move(created).value();
@@ -36,6 +44,7 @@ Result<bool> PlaybackServiceImpl::switchOutput(const OutputChoice& choice) {
     // 引擎已停：讓模組在新輸出開啟前換好 DSD 包裝器（startEntry 再讀註冊的包裝器）
     emit outputPathChanging(choice.backend);
     if (!resume || !current) {
+        setEngineInUse(false);
         updateOutputStatus();
         return true;
     }
@@ -50,10 +59,32 @@ Result<bool> PlaybackServiceImpl::switchOutput(const OutputChoice& choice) {
     m_backend = std::move(previous);
     m_choice = previousChoice;
     m_outputError.clear();
+    m_session = session; // 中間因開不了而停過，仍然是同一次播放
     emit outputPathChanging(previousChoice.backend);
     startEntry(current, at);
     waitForStart();
     return Error{failure, 0, QStringLiteral("PlaybackServiceImpl::switchOutput")};
+}
+
+void PlaybackServiceImpl::setBuffering(int decodeAheadMs, int deviceBufferMs) {
+    m_buffering = {decodeAheadMs, deviceBufferMs};
+}
+
+void PlaybackServiceImpl::checkBuffering(bool trackEnded) {
+    const bool ahead = m_buffering.decodeAheadMs != m_activeBuffering.decodeAheadMs;
+    const bool device =
+        m_deviceBufferUsed && m_buffering.deviceBufferMs != m_activeBuffering.deviceBufferMs;
+    const auto entry = m_queue.current();
+    if ((!ahead && !device) || !entry) {
+        return;
+    }
+    fadeOutEngine();
+    if (trackEnded) {
+        // 這首送完了、正要換格式：從它的結尾重開只會多開一次裝置
+        startNextAfter(entry->id);
+        return;
+    }
+    startEntry(entry, m_positionMs);
 }
 
 bool PlaybackServiceImpl::checkRateConverter() {
@@ -80,13 +111,12 @@ bool PlaybackServiceImpl::checkRateConverter() {
     // 丟掉緩衝裡還沒播的部分，從目前位置以新的設定重開裝置（AC-20-3，允許短暫停頓）；
     // 關之前先淡出，切斷點不在有聲音的地方
     fadeOutEngine();
-    stopEngine();
     startEntry(entry, m_positionMs);
     return true;
 }
 
 bool PlaybackServiceImpl::checkProcessorRedo() {
-    // 拖曳等化器時要求接連而來：兩次重開至少隔這麼久，之間照常播（不然一路都在停頓）
+    // 拖曳等化器時要求接連而來：重新開始播放後至少播這麼久才再重開（不然一路都在停頓）
     constexpr auto kRestartInterval = std::chrono::milliseconds(250);
     const quint64 generation = m_processors.redoGeneration();
     if (generation == m_redoGeneration) {
@@ -97,17 +127,15 @@ bool PlaybackServiceImpl::checkProcessorRedo() {
         m_redoGeneration = generation;
         return false;
     }
-    const auto now = std::chrono::steady_clock::now();
     const auto entry = m_queue.current();
-    if (now - m_lastRedoRestart < kRestartInterval || !entry) {
+    if (std::chrono::steady_clock::now() - m_lastRedoRestart < kRestartInterval || !entry) {
         return false; // 世代不記下：下一次輪詢再看
     }
     // 經轉換器、DSD 轉 PCM：濾波狀態移不回去，收不回緩衝，改從目前位置重開（允許短暫停頓）
     m_redoGeneration = generation;
-    m_lastRedoRestart = now;
     fadeOutEngine();
-    stopEngine();
     startEntry(entry, m_positionMs);
+    m_redoSeq = m_startSeq.load();
     return true;
 }
 

@@ -56,18 +56,22 @@ Item {
             compare(find(page, "albumTitle").text, "專輯 1")
             compare(find(page, "albumArtist").text, "藝人 1")
             compare(find(page, "albumSummary").text, "2001　2 首　6:00　96/24")
-            compare(page.statusText, "2 首")
+            // 首數只寫在頁首，狀態列不重複（T-245）
+            compare(page.statusText ?? "", "")
             compare(find(page, "albumCover").size, 200)
             // 曲目藝人都和專輯藝人相同：沒有「藝人」欄；一片：沒有組標題
             verify(!page.columns.some(c => c.id === "artist"))
             compare(LibraryAlbum.discCount, 1)
             compare(find(page, "albumTrackList").count, 2)
+            // 頁首下面是 1px ink 線，接著是清單（T-236）
+            const line = find(page, "albumHeaderLine")
+            compare(line.height, Theme.hairline)
+            verify(Qt.colorEqual(line.color, Theme.ink))
+            compare(line.y + line.height, find(page, "albumHeader").height)
         }
 
         function test_keyboard() {
-            // T-200：最上面是音樂庫分頁列（S-21，Tab 順序在內容之前），先經過它
-            keyClick(Qt.Key_Tab)
-            verify(find(page, "libraryTabs").activeFocusItemInside())
+            // 音樂庫的四頁在側欄（T-232），這一頁第一站就是「播放專輯」
             keyClick(Qt.Key_Tab)
             const play = find(page, "albumPlay")
             verify(play.activeFocus)
@@ -133,7 +137,7 @@ Item {
             verify(error.message.indexOf("找不到這張專輯") === 0)
             verify(!find(page, "albumHeader").visible)
             verify(!find(page, "albumTrackList").visible)
-            compare(page.statusText, "")
+            compare(page.statusText ?? "", "")
             Navigator.back()
         }
     }

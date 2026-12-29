@@ -48,6 +48,7 @@
 - `caps->rates` 是裝置收得下、而且**已經濾掉超過使用者上限**的取樣率；`rateCount` 為 0 表示不知道。只從這個清單裡挑。
 - 讀 `caps->dsdRates`／`dsdRateCount` 前用 `AURALIS_HAS_FIELD(caps, AuralisDeviceCaps, dsdRateCount)` 確認（後來加的欄位；沒有就當 0）。
 - 主程式在預開下一首時就問下一首的輸出格式；相鄰曲目輸出格式相同時保留濾波狀態直接接續（無縫）。
+- `outputFormat` 不帶轉換器參數，除了播放，設定頁也會用假想的裝置能力問它，所以它**可能和同一個外掛的 `create`、`process` 等其他函式同時進行**。和那些函式共用的狀態要自己保護，而且不能讓 `process` 等鎖。主程式不會同時呼叫兩次 `outputFormat`。
 
 #### 輸出 DSD（PCM 轉 DSD 的調變器）
 

@@ -1,9 +1,8 @@
 #pragma once
 
-#include <auralis/dsd.h>
+#include "dsd_decimator.h"
 
-#include <cstdint>
-#include <vector>
+#include <auralis/dsd.h>
 
 namespace auralis::mod::out {
 
@@ -11,14 +10,8 @@ namespace auralis::mod::out {
 /// 輸出用。交給後端的格式是整數 PCM、24 位元左對齊在 32 位元容器（和 DoP 相同的排列），
 /// 取樣率預設 176.4 kHz（`OUT/dsdPcmRate`，由建構時給）。
 ///
-/// 濾波器自己設計，不借用外部係數：Kaiser 窗的 sinc 低通，通帶到 20 kHz、阻帶從 60 kHz 起、
-/// 阻帶衰減 100 dB 的設計值（實際 ≥ 98 dB），截止頻率（−6 dB）40 kHz；長度依 DSD 取樣率在 open()
-/// 時算（DSD64 456、DSD128 912、DSD256 1816 個位元），係數總和正規化成 1。DSD 位元 1 → +1、0 → −1，
-/// 增益 0 dB（DSD 滿調變對到 PCM 滿刻度），超出 24 位元範圍時限幅。
-///
-/// 因為輸入只有 ±1，每 8 個係數依位元組的 256 種值事先加好（查表），convert 每個輸出樣本只做
-/// 「濾波器長度 ÷ 8」次查表與加法。濾波歷史在 open() 時填滿 DSD 靜音碼 0x69，所以靜音一開始就是
-/// 穩態輸出（接近 0），曲目從靜音開始時不會有濾波器暖機的暫態。
+/// 濾波與抽取在 DsdDecimator（重新調變的第一步也用它），這裡只量化成 24 位元，
+/// 超出 24 位元範圍時限幅。
 ///
 /// 改變訊號，所以 reason() 是「DSD 轉 PCM」。執行緒：全部在核心的解碼執行緒呼叫
 /// （open 與 convert 不同時）；convert 不配置記憶體、不丟例外。
@@ -41,21 +34,8 @@ public:
     int taps() const noexcept;
 
 private:
-    double filterOutput(const std::uint8_t* newest) const noexcept;
-
     quint32 m_outputRate;
-    int m_channels = 0;
-    /// 每個輸出樣本用掉每聲道幾個 DSD 位元組。
-    int m_bytesPerOutput = 0;
-    /// 濾波器長度 ÷ 8（一組 8 個係數對一個位元組）。
-    int m_groups = 0;
-    /// m_groups × 256：第 g 組（g = 0 是最新的位元組）對每種位元組值的部分和。
-    std::vector<double> m_table;
-    /// 每聲道 2 × m_groups 個位元組：同一個位元組寫在 i 與 i + m_groups，
-    /// 所以讀最近的 m_groups 個位元組時在記憶體裡連續。
-    std::vector<std::uint8_t> m_history;
-    int m_write = 0;
-    int m_pending = 0;
+    DsdDecimator m_decimator;
 };
 
 } // namespace auralis::mod::out

@@ -292,10 +292,11 @@ TEST_CASE("狀態說明：沒有 ReplayGain 資訊、防削波降低、關閉時
 
 TEST_CASE("DSD：DoP、原生與轉 PCM 時 ReplayGain 不作用並在狀態說明") {
     const RgTrackGain gain = chooseGain({}, {-6.0, 0.5, -8.0, 0.6});
+    // DoP 與原生可能是直通，也可能是重新調變出來的（US-31）：兩種都不作用，文字不寫直通
     CHECK(rgStatusText(RgMode::Track, true, QStringLiteral("DoP"), gain) ==
-          QStringLiteral("DSD 直通時不作用"));
+          QStringLiteral("DSD 播放時不作用"));
     CHECK(rgStatusText(RgMode::Album, true, QStringLiteral("原生"), gain) ==
-          QStringLiteral("DSD 直通時不作用"));
+          QStringLiteral("DSD 播放時不作用"));
     CHECK(rgStatusText(RgMode::Album, true, QStringLiteral("轉 PCM"), gain) ==
           QStringLiteral("DSD 轉 PCM 時不作用"));
     CHECK(rgStatusText(RgMode::Off, true, QStringLiteral("DoP"), gain).isEmpty());
@@ -312,7 +313,7 @@ TEST_CASE("DSD：DoP、原生與轉 PCM 時 ReplayGain 不作用並在狀態說�
     status.sourceFormat = {0, 1, 32, 2, false, 2822400};
     status.deviceFormat = {176400, 24, 32, 2, false, 0};
     playback.setOutputStatus(status);
-    CHECK(controller.status() == QStringLiteral("DSD 直通時不作用"));
+    CHECK(controller.status() == QStringLiteral("DSD 播放時不作用"));
 }
 
 TEST_CASE("AC-06-4：作用中時原因是「ReplayGain 已套用」；沒有增益資訊時不作用（位元完美）") {

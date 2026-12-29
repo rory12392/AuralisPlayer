@@ -30,7 +30,7 @@ Item {
         Text {
             objectName: "welcomeTitle"
             width: parent.width
-            text: page.phase === "scanning" ? qsTr("正在掃描 %1").arg(Library.addedPath)
+            text: page.phase === "scanning" ? qsTr("正在掃描")
                   : page.phase === "done" ? qsTr("已加入 %1 首曲目")
                                             .arg(Number(Library.report.tracks ?? 0)
                                                  .toLocaleString(Qt.locale("en_US"), "f", 0))
@@ -44,7 +44,7 @@ Item {
             visible: page.phase === "initial"
             width: parent.width
             text: qsTr("AuralisPlayer 只讀取音樂檔，不會修改或搬動任何檔案。")
-            font: Theme.body
+            font: Theme.bodyMedium
             color: Theme.inkMuted
             wrapMode: Text.Wrap
         }
@@ -59,6 +59,15 @@ Item {
         }
 
         // 掃描中
+        Text {
+            objectName: "welcomePath"
+            visible: page.phase === "scanning"
+            width: parent.width
+            text: Library.addedPath
+            font: Theme.monoSmall
+            color: Theme.inkMuted
+            elide: Text.ElideMiddle
+        }
         Row {
             visible: page.phase === "scanning"
             spacing: Theme.space8
@@ -79,7 +88,7 @@ Item {
             visible: page.phase === "scanning"
             width: parent.width
             text: qsTr("掃描期間可以照常瀏覽與播放。")
-            font: Theme.body
+            font: Theme.bodyMedium
             color: Theme.inkMuted
             wrapMode: Text.Wrap
         }
@@ -95,7 +104,7 @@ Item {
             objectName: "welcomeFailed"
             visible: page.phase === "done" && page.failed > 0
             text: qsTr("%1 個檔案讀不到").arg(page.failed)
-            font: Theme.body
+            font: Theme.bodyMedium
             color: Theme.inkMuted
         }
         Button {

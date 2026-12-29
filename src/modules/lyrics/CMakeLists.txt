@@ -17,6 +17,7 @@ qt_add_library(auralis_mod_lyrics_qml STATIC)
 # 原始檔放 qml/，資源放在模組根目錄：同一個目錄的 QML 才看得到模組自己的單例
 set(lyr_qml_files qml/LyricsPanel.qml qml/LyricsList.qml qml/LyricsPreview.qml
     qml/LyricsSettingsSection.qml qml/FullscreenPage.qml qml/MiniPlayerWindow.qml
+    qml/FullscreenOutputStatus.qml qml/FullscreenBottomBar.qml
     qml/VisualizerBand.qml qml/VisualizerButton.qml)
 foreach(qml_file IN LISTS lyr_qml_files)
     get_filename_component(qml_name ${qml_file} NAME)

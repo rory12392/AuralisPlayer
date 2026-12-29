@@ -26,7 +26,7 @@ namespace auralis::core {
 namespace {
 
 constexpr int kBackupsToKeep = 3;
-// 等另一個程式升級完的上限（一般查詢只等 5 秒）
+// 等另一個程式切換完 WAL、升級完的上限，兩步各自計算（一般查詢只等 5 秒）
 constexpr int kUpgradeWaitMs = 60000;
 
 QString backupPath(const QString& dbPath, int version) {
@@ -90,9 +90,10 @@ std::vector<Migration> builtinMigrations() {
     return migrations;
 }
 
-Result<int> migrateDatabase(const QString& dbPath, const std::vector<Migration>& migrations) {
+MigrationResult migrateDatabase(const QString& dbPath, const std::vector<Migration>& migrations) {
     const int latest = migrations.empty() ? 0 : migrations.back().version;
-    auto opened = SqliteConnection::open(dbPath);
+    // 先開的程式第一次切換 WAL 也可能很久，這一步和下面的寫入鎖等一樣久
+    auto opened = SqliteConnection::open(dbPath, kUpgradeWaitMs);
     if (!opened) {
         return withContext(opened.error(), QStringLiteral("無法開啟資料庫：%1：").arg(dbPath));
     }
@@ -106,10 +107,11 @@ Result<int> migrateDatabase(const QString& dbPath, const std::vector<Migration>&
         return latest;
     }
     if (from > latest) {
-        return Error{QStringLiteral("資料庫版本 v%1 比這個程式支援的 v%2 新，請改用新版程式")
-                         .arg(from)
-                         .arg(latest),
-                     0, QStringLiteral("migrateDatabase")};
+        return MigrationResult::tooNew(
+            Error{QStringLiteral("資料庫版本 v%1 比這個程式支援的 v%2 新，請改用新版程式")
+                      .arg(from)
+                      .arg(latest),
+                  0, QStringLiteral("migrateDatabase")});
     }
 
     // 先取得寫入鎖再確認一次版本、再備份：同時啟動兩個程式時，後拿到鎖的那個等先開的升級完，

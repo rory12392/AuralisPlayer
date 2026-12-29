@@ -10,7 +10,11 @@
 #include "frame_probe.h"
 #include "jobs_probe.h"
 #include "library/migrator.h"
+#include "low_interference_probe.h"
 #include "modules/core_services.h"
+#include "outputs_probe.h"
+#include "palette/core_commands.h"
+#include "palette_probe.h"
 #include "shell/core_bindings.h"
 #include "shell/file_location.h"
 #include "shell/library_controller.h"
@@ -18,7 +22,11 @@
 #include "shell/player_controller.h"
 #include "shell/queue_model.h"
 #include "shell/shell_state.h"
+#include "shell/signal_status_controller.h"
+#include "shell/waveform_controller.h"
+#include "signal_probe.h"
 #include "theme/theme_controller.h"
+#include "waveform/waveform_service.h"
 #include "window_mode_probe.h"
 
 #include <QDir>
@@ -37,25 +45,6 @@
 #include <memory>
 
 Q_IMPORT_QML_PLUGIN(Auralis_UiPlugin)
-
-/// 讓 QML 測試讀寫假的輸出清單（fakeOutputs）：選過哪些裝置、指定被佔用的裝置。
-class OutputsProbe : public QObject {
-    Q_OBJECT
-
-public:
-    explicit OutputsProbe(auralis::test::FakeOutputs& outputs) : m_outputs(outputs) {}
-    Q_INVOKABLE QStringList selected() const { return m_outputs.selected; }
-    Q_INVOKABLE void setBusy(const QString& deviceId) { m_outputs.busy.insert(deviceId); }
-    /// 每個測試開始前：沒有被佔用的裝置、還沒選過。
-    Q_INVOKABLE void reset() {
-        m_outputs.busy.clear();
-        m_outputs.selected.clear();
-        m_outputs.current = {};
-    }
-
-private:
-    auralis::test::FakeOutputs& m_outputs;
-};
 
 /// 讓 QML 測試產生音樂資料夾（AURALIS_TEST_TMP/t-15-quick/<name>，先清掉上一輪的）。
 class LibraryProbe : public QObject {
@@ -178,7 +167,7 @@ public:
         }
     }
     /// 測試中途才登記的介面（模組晚啟動、或只在某些測試有的模組）：kind 是 panel、fullscreen、
-    /// nowPlaying；file 是 qrc: 網址或這個資料夾裡的檔名。
+    /// nowPlaying、sidebarSection、outputPanel；file 是 qrc: 網址或這個資料夾裡的檔名。
     Q_INVOKABLE void addFixture(const QString& kind, const QString& id, const QString& file,
                                 int order) {
         const QUrl source = file.startsWith(QStringLiteral("qrc:"))
@@ -192,8 +181,23 @@ public:
             registry->addFullscreenPage(item);
         } else if (kind == QLatin1String("nowPlaying")) {
             registry->addNowPlayingSection(item);
+        } else if (kind == QLatin1String("sidebarSection")) {
+            registry->addSidebarSection(item);
+        } else if (kind == QLatin1String("outputPanel")) {
+            registry->addOutputPanelSection(item);
         }
     }
+    /// 上排分頁（tst_top_bar，T-231）：以測試模組的名義登記，releaseTopTabs 照模組停下來時收回。
+    /// 設定頁平常在這裡登記成一般頁面，要驗上排分頁的測試自己改登記成分頁（同 id 會取代）。
+    Q_INVOKABLE void addTopTab(const QString& id, const QString& title, const QString& file,
+                               int order) {
+        const QUrl source = file.startsWith(QStringLiteral("qrc:"))
+                                ? QUrl(file)
+                                : QUrl::fromLocalFile(QStringLiteral(QUICK_TEST_SOURCE_DIR) +
+                                                      QLatin1Char('/') + file);
+        registry->addTopTabFor(QStringLiteral("TEST"), {id, title, source, order});
+    }
+    Q_INVOKABLE void releaseTopTabs() { registry->releaseOwner(QStringLiteral("TEST")); }
     std::optional<auralis::ui::NowPlayingInfo> info(const auralis::TrackRef&) const {
         const QMutexLocker lock(&m_mutex);
         if (m_albumId == 0) {
@@ -230,13 +234,17 @@ public slots:
             qEnvironmentVariable("AURALIS_QUICK_STATE_DIR", QString::fromUtf8(AURALIS_TEST_TMP));
         QDir().mkpath(stateDir);
         const QString settings = stateDir + QStringLiteral("/ui-settings.ini");
-        m_theme =
-            std::make_unique<auralis::ui::ThemeController>(settings, nullptr, [] { return true; });
+        m_theme = std::make_unique<auralis::ui::ThemeController>(
+            settings, nullptr, [this] { return m_signalProbe.animation; });
         auralis::ui::ThemeController::setInstance(m_theme.get());
+        m_signalProbe.theme = m_theme.get(); // tst_signal_page
+        auralis::ui::SignalStatusController::setInstance(&m_signalProbe.status());
+        engine->rootContext()->setContextProperty(QStringLiteral("signalProbe"), &m_signalProbe);
 
         m_shell = std::make_unique<auralis::ui::ShellState>(settings);
         m_shell->useFixedSize(1440, 900);
         auralis::ui::ShellState::setInstance(m_shell.get());
+        m_waveformService.reset(); // 用到上一份核心服務
         m_services = std::make_unique<auralis::core::CoreServices>();
         m_services->ui.addPanel(
             {QStringLiteral("panel/queue"), QStringLiteral("佇列"),
@@ -244,6 +252,12 @@ public slots:
         auralis::ui::bindCoreServices(*m_services);
         m_nowPlayingProbe.registry = &m_services->ui;
         m_jobsProbe.runner = &m_services->jobs;
+        m_lowInterference = std::make_unique<auralis::test::LowInterferenceProbe>(
+            stateDir + QStringLiteral("/low-interference.ini"), m_fake, m_signalProbe.status(),
+            m_services->jobs);
+        m_lowInterference->library = &m_services->libraryManager;
+        engine->rootContext()->setContextProperty(QStringLiteral("lowInterferenceProbe"),
+                                                  m_lowInterference.get());
         m_queue = std::make_unique<auralis::ui::QueueModel>(
             m_fake, &m_services->notifier,
             [this](const auralis::TrackRef& track) { return m_nowPlayingProbe.meta(track); });
@@ -276,6 +290,16 @@ public slots:
             m_services->libraryManager, m_services->library, &m_services->dialogs,
             &m_services->notifier);
         auralis::ui::LibraryController::setInstance(m_library.get());
+        // 指令面板（tst_command_palette）：核心的指令照主程式登記，假的模組由測試自己登記
+        auralis::ui::registerCoreCommands(m_services->ui, m_services->navigator,
+                                          m_services->notifier, *m_output, *m_library, *m_theme);
+        m_paletteProbe.registry = &m_services->ui;
+        engine->rootContext()->setContextProperty(QStringLiteral("paletteProbe"), &m_paletteProbe);
+        // 波形輪廓（tst_waveform）：跟著假的播放服務，取代 bindCoreServices 接在真服務上的那一份
+        m_waveformService = std::make_unique<auralis::core::WaveformService>(
+            m_fake, m_services->sources, m_services->jobs, m_services->databasePath);
+        m_waveform = std::make_unique<auralis::ui::WaveformController>(*m_waveformService);
+        auralis::ui::WaveformController::setInstance(m_waveform.get());
         // 設定頁的模組區塊槽位（tst_library）：一個正常、一個載不到的
         const QString qmlDir = QStringLiteral(QUICK_TEST_SOURCE_DIR);
         m_services->ui.addSettingsSection(
@@ -336,18 +360,23 @@ private:
     std::unique_ptr<auralis::ui::ShellState> m_shell;
     std::unique_ptr<auralis::core::CoreServices> m_services;
     auralis::test::FakePlaybackService m_fake;
+    auralis::test::SignalProbe m_signalProbe{m_fake};
     // 佇列與 Player 的查詢用到它，宣告在它們之前（後解構）
     NowPlayingProbe m_nowPlayingProbe;
     std::unique_ptr<auralis::ui::QueueModel> m_queue;
     std::unique_ptr<auralis::ui::PlayerController> m_player;
     auralis::test::FakeOutputs m_outputs;
-    OutputsProbe m_outputsProbe{m_outputs};
+    auralis::test::OutputsProbe m_outputsProbe{m_outputs};
     std::unique_ptr<auralis::ui::OutputController> m_output;
     LibraryProbe m_libraryProbe;
     std::unique_ptr<auralis::ui::LibraryController> m_library;
+    std::unique_ptr<auralis::core::WaveformService> m_waveformService;
+    std::unique_ptr<auralis::ui::WaveformController> m_waveform;
     TrackMenuProbe m_trackMenuProbe;
     JobsProbe m_jobsProbe;
+    std::unique_ptr<auralis::test::LowInterferenceProbe> m_lowInterference;
     FrameProbe m_frameProbe;
+    auralis::test::PaletteProbe m_paletteProbe;
     auralis::test::PluginsProbe m_plugins;
     auralis::test::WindowModeProbe m_windowModeProbe;
 };

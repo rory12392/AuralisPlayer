@@ -53,7 +53,7 @@ T.Dialog {
 
     contentItem: Text {
         text: dialog.message
-        font: Theme.body
+        font: Theme.bodyMedium
         color: Theme.inkMuted
         wrapMode: Text.Wrap
     }

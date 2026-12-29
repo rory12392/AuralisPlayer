@@ -5,7 +5,7 @@ import Auralis.Pl
 
 // 匯入結果（畫面規格 S-09，US-12；T-51）：PlaylistImport.result 有內容時打開。
 // - 有找不到的：標題「匯入「<檔名>」」、讀數「曲目」「已找到」「找不到」、找不到的清單（等寬路徑＋原因，
-//   最高 240 可捲動）、重新對應區（T-52：原本的資料夾、現在的資料夾＋「瀏覽」、「套用並重新檢查」）、
+//   最高 240、視窗矮時縮小，可捲動）、重新對應區（T-52：原本的資料夾、現在的資料夾＋「瀏覽」、「套用並重新檢查」）、
 //   按鈕「略過」（找不到的項目已經保留在清單裡，關閉）；重新檢查後全部找到時變「完成」。
 //   播放清單頁的「重新對應資料夾」開同一個對話框（標題「重新對應資料夾」）。
 // - 讀不到、不支援（.fpl 結構不符，T-53）：一段文字＋「關閉」，沒有建立播放清單。
@@ -19,6 +19,13 @@ Dialog {
     readonly property var missingItems: importResult.missingItems ?? []
     // 重新檢查後全部找到：按鈕變「完成」，重新對應區收起來（T-52）
     readonly property bool allFound: hasMissing && Number(importResult.missing ?? 0) === 0
+
+    // 清單可以用的高度：視窗上下各留 space6，扣掉標題、頁尾與清單以外的內容（逐項相加，不從內容的
+    // 總高度倒推，那個高度包含清單自己）
+    readonly property real listRoom: parent
+        ? parent.height - 2 * Theme.space6 - implicitHeaderHeight - implicitFooterHeight - topPadding - bottomPadding
+          - readouts.implicitHeight - Theme.hairline - remap.implicitHeight - 3 * missing.spacing
+        : 0
 
     // 數量用千分位（介面規範 §6.1）
     function count(value) {
@@ -59,7 +66,7 @@ Dialog {
             visible: !dialog.hasMissing
             width: parent.width
             text: dialog.message
-            font: Theme.body
+            font: Theme.bodyMedium
             color: Theme.inkMuted
             wrapMode: Text.Wrap
         }
@@ -71,6 +78,7 @@ Dialog {
             spacing: Theme.space4
 
             Flow {
+                id: readouts
                 width: parent.width
                 spacing: Theme.space6
 
@@ -97,12 +105,13 @@ Dialog {
                 color: Theme.line
             }
 
-            // 找不到的清單：最高 240（10 × space6），其餘捲動
+            // 找不到的清單：最高 240（10 × space6），視窗矮時讓出高度、最少留兩列，其餘捲動
             ListView {
                 id: list
                 objectName: "importMissingList"
                 width: parent.width
-                height: Math.min(contentHeight, 10 * Theme.space6)
+                height: Math.min(contentHeight, 10 * Theme.space6,
+                                 Math.max(2 * Theme.rowHeightCompact, dialog.listRoom))
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 model: dialog.missingItems
@@ -137,7 +146,7 @@ Dialog {
                     Rectangle {
                         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
                         height: Theme.hairline
-                        color: Theme.line
+                        color: Theme.lineFaint
                     }
                 }
             }
@@ -148,9 +157,11 @@ Dialog {
                 objectName: "importRemap"
                 visible: !dialog.allFound
                 width: parent.width
+                topPadding: Theme.space2
                 spacing: Theme.space3
 
                 Text {
+                    objectName: "remapTitle"
                     text: qsTr("重新對應資料夾")
                     font: Theme.label
                     color: Theme.ink

@@ -42,17 +42,17 @@ bool hasHigherFamilyRate(quint32 source, const QList<quint32>& rates) {
 } // namespace
 
 void PlaybackEngine::queryDeviceCaps(IOutputBackend& backend, quint16 channels) {
-    m_caps = {};
-    if (!m_converter) {
+    m_rate.caps = {};
+    if (!m_rate.converter) {
         return; // 沒有轉換器時不問（獨占裝置要一個一個格式問系統）
     }
     if (auto* source = dynamic_cast<DeviceCapsSource*>(&backend)) {
-        m_caps = source->deviceCaps(channels);
+        m_rate.caps = source->deviceCaps(channels);
     }
     // DSD 速率換成「經目前的包裝器收得下的」（PCM 轉 DSD 用）：DoP 看包成的 PCM 取樣率在不在
     // rates 裡，原生 DSD 看後端回報的。轉 PCM、沒有包裝器、會改動訊號的路徑（共享模式）時不收
-    const QList<quint32> native = m_caps.dsdRates;
-    m_caps.dsdRates.clear();
+    const QList<quint32> native = m_rate.caps.dsdRates;
+    m_rate.caps.dsdRates.clear();
     if (!m_dsdSink || m_dsdSink->convertsToPcm() || !backend.signalChange().isEmpty()) {
         return;
     }
@@ -62,12 +62,12 @@ void PlaybackEngine::queryDeviceCaps(IOutputBackend& backend, quint16 channels) 
             continue;
         }
         const AudioFormat& wrapped = opened.value();
-        const bool accepted = wrapped.dsdRate != 0
-                                  ? native.contains(rate)
-                                  : m_caps.rates.contains(wrapped.rate) &&
-                                        (m_caps.maxBits == 0 || m_caps.maxBits >= wrapped.bits);
+        const bool accepted = wrapped.dsdRate != 0 ? native.contains(rate)
+                                                   : m_rate.caps.rates.contains(wrapped.rate) &&
+                                                         (m_rate.caps.maxBits == 0 ||
+                                                          m_rate.caps.maxBits >= wrapped.bits);
         if (accepted) {
-            m_caps.dsdRates.append(rate);
+            m_rate.caps.dsdRates.append(rate);
         }
     }
 }
@@ -94,7 +94,7 @@ Result<bool> PlaybackEngine::checkDsdOutput(const AudioFormat& output,
     }
     // 後端什麼能力都沒回報（ASIO 這次執行還沒開過、舊外掛）是不知道、不是不收：照 DSD 格式開，
     // 裝置真的不收時由開裝置的 FormatNotSupported 照 AC-02-2 跳過（T-158）
-    if (!m_caps.dsdRates.contains(output.dsdRate) && !m_caps.rates.isEmpty()) {
+    if (!m_rate.caps.dsdRates.contains(output.dsdRate) && !m_rate.caps.rates.isEmpty()) {
         return reject(QCoreApplication::translate("PlaybackEngine", "裝置不支援 DSD%1")
                           .arg(DsdFormat::from(output).multiplier()));
     }
@@ -102,28 +102,28 @@ Result<bool> PlaybackEngine::checkDsdOutput(const AudioFormat& output,
 }
 
 qint64 PlaybackEngine::converterLatency() const noexcept {
-    if (!m_converting) {
+    if (!m_rate.converting) {
         return 0;
     }
     // 調變成 DSD 時延遲是 DSD 框，換成緩衝裡的框（DoP 一個 DSD 框包成兩框）
-    const qint64 latency = m_converter->latencyFrames();
+    const qint64 latency = m_rate.converter->latencyFrames();
     return m_activeDsdSink ? latency * framesPerSecond(m_status.outputFormat) /
-                                 std::max<qint64>(1, framesPerSecond(m_dsdOutput))
+                                 std::max<qint64>(1, framesPerSecond(m_rate.dsdOutput))
                            : latency;
 }
 
 PlaybackEngine::OutputPlan PlaybackEngine::planOutput(const AudioFormat& source) {
     OutputPlan plan;
     plan.output = source;
-    if (!m_converter || m_converterFailed.load(std::memory_order_acquire)) {
+    if (!m_rate.converter || m_rate.failed.load(std::memory_order_acquire)) {
         return plan;
     }
     plan.state = RateConversionStatus::State::NotHigher;
-    const std::optional<AudioFormat> out = m_converter->outputFormat(source, m_caps);
+    const std::optional<AudioFormat> out = m_rate.converter->outputFormat(source, m_rate.caps);
     // 不轉換的兩種原因分開（T-197）：轉換器不給格式而裝置有更高的同族取樣率、或給了不採用的
     // 格式是 Unsupported；給的格式不高於來源、或裝置本來就沒有更高的是 NotHigher
     if (!out) {
-        if (hasHigherFamilyRate(source.rate, m_caps.rates)) {
+        if (hasHigherFamilyRate(source.rate, m_rate.caps.rates)) {
             plan.state = RateConversionStatus::State::Unsupported;
         }
         return plan;
@@ -135,7 +135,7 @@ PlaybackEngine::OutputPlan PlaybackEngine::planOutput(const AudioFormat& source)
     }
     // 這次播放中以這個格式開不了裝置的也不採用（openOutput 退回原取樣率，NotHigher）；
     // 超過 DSD 速率上限而記下的照第一次的 Unsupported
-    if (*out == m_rejectedOutput) {
+    if (*out == m_rate.rejectedOutput) {
         if (out->dsdRate > kMaxDsdRate) {
             plan.state = RateConversionStatus::State::Unsupported;
         }
@@ -149,12 +149,12 @@ PlaybackEngine::OutputPlan PlaybackEngine::planOutput(const AudioFormat& source)
         }
         // 不知道能力時照 DSD 直接開（T-158），但超過核心的速率上限不開：當成不採用的格式，
         // 記成這次播放不再試的格式，警告只寫一次
-        if (m_caps.rates.isEmpty() && out->dsdRate > kMaxDsdRate) {
+        if (m_rate.caps.rates.isEmpty() && out->dsdRate > kMaxDsdRate) {
             qCWarning(lcEngine).noquote()
                 << QStringLiteral("轉換器輸出 DSD 速率 %1 超過上限 %2，照原取樣率播")
                        .arg(out->dsdRate)
                        .arg(kMaxDsdRate);
-            m_rejectedOutput = *out;
+            m_rate.rejectedOutput = *out;
             plan.state = RateConversionStatus::State::Unsupported;
             return plan;
         }
@@ -170,22 +170,23 @@ PlaybackEngine::OutputPlan PlaybackEngine::planOutput(const AudioFormat& source)
 }
 
 bool PlaybackEngine::startConverter(const AudioFormat& input, const AudioFormat& output) {
-    auto prepared = m_converter->prepare(input, output);
+    auto prepared = m_rate.converter->prepare(input, output);
     if (!prepared) {
         failConverter(prepared.error().message);
         return false;
     }
     // 播放中 process 不配置：輸出的緩衝在這裡配好（一個來源區塊轉出來的量加上餘量）。
     // DSD 輸出以 DSD 框計（每聲道 4 位元組，放得進同樣框數的浮點緩衝）
-    m_convertCapacity = kChunkFrames * framesPerSecond(output) / std::max<quint32>(1, input.rate) +
-                        1 + kConvertMargin;
-    m_convertBuffer.assign(static_cast<std::size_t>(m_convertCapacity * output.channels), 0.0);
-    m_convertBytes.assign(static_cast<std::size_t>(m_convertCapacity * output.bytesPerFrame()),
-                          std::byte{0});
+    m_rate.capacity = kChunkFrames * framesPerSecond(output) / std::max<quint32>(1, input.rate) +
+                      1 + kConvertMargin;
+    m_rate.chunkFrames = m_rate.capacity;
+    m_rate.buffer.assign(static_cast<std::size_t>(m_rate.capacity * output.channels), 0.0);
+    m_rate.bytes.assign(static_cast<std::size_t>(m_rate.capacity * output.bytesPerFrame()),
+                        std::byte{0});
     if (output.dsdRate != 0 && m_activeDsdSink && m_outputFrameBytes > 0) {
         // 同一個裝置接續、來源取樣率不同：包裝器的緩衝跟著一次轉出的框數放大（開裝置時另外配）
         const auto need = static_cast<std::size_t>(
-            m_activeDsdSink->maxOutputFrames(m_convertCapacity) * m_outputFrameBytes);
+            m_activeDsdSink->maxOutputFrames(m_rate.capacity) * m_outputFrameBytes);
         if (m_dsdBuffer.size() < need) {
             m_dsdBuffer.assign(need, std::byte{0});
         }
@@ -196,15 +197,13 @@ bool PlaybackEngine::startConverter(const AudioFormat& input, const AudioFormat&
     return true;
 }
 
-bool PlaybackEngine::convertChunk(qint64 frames) {
-    const int channels = m_status.sourceFormat.channels;
+bool PlaybackEngine::convertChunk(const double* samples, qint64 frames, int channels) {
     for (qint64 offset = 0; offset < frames;) {
-        const RateConvertResult r =
-            m_converter->process(m_floatBuffer.data() + offset * channels, frames - offset,
-                                 m_convertBuffer.data(), m_convertCapacity);
-        if (r.error != 0 || r.consumed < 0 || r.produced < 0 || r.produced > m_convertCapacity ||
+        const RateConvertResult r = m_rate.converter->process(
+            samples + offset * channels, frames - offset, m_rate.buffer.data(), m_rate.capacity);
+        if (r.error != 0 || r.consumed < 0 || r.produced < 0 || r.produced > m_rate.capacity ||
             r.consumed > frames - offset) {
-            failConverter(m_converter->lastError());
+            failConverter(m_rate.converter->lastError());
             return false;
         }
         if (r.consumed == 0 && r.produced == 0) {
@@ -222,9 +221,9 @@ bool PlaybackEngine::convertChunk(qint64 frames) {
 
 bool PlaybackEngine::drainConverter() {
     while (true) {
-        const RateConvertResult r = m_converter->drain(m_convertBuffer.data(), m_convertCapacity);
-        if (r.error != 0 || r.produced < 0 || r.produced > m_convertCapacity) {
-            failConverter(m_converter->lastError());
+        const RateConvertResult r = m_rate.converter->drain(m_rate.buffer.data(), m_rate.capacity);
+        if (r.error != 0 || r.produced < 0 || r.produced > m_rate.capacity) {
+            failConverter(m_rate.converter->lastError());
             return false;
         }
         if (r.produced == 0) {
@@ -252,21 +251,21 @@ bool PlaybackEngine::writeConverted(qint64 frames) {
     if (m_activeDsdSink) {
         // 轉換器輸出 DSD 框：經包裝器（DoP、原生 DSD）寫進緩衝；音量已在轉換器之前，不抖動
         const qint64 out = m_activeDsdSink->convert(
-            reinterpret_cast<const std::byte*>(m_convertBuffer.data()), frames, m_dsdBuffer.data());
+            reinterpret_cast<const std::byte*>(m_rate.buffer.data()), frames, m_dsdBuffer.data());
         writeToRing(m_dsdBuffer.data(), out);
         return true;
     }
     if (m_volume.isMuted()) {
         // 0%：數位靜音（全 0，不加抖動）
-        std::memset(m_convertBytes.data(), 0,
+        std::memset(m_rate.bytes.data(), 0,
                     static_cast<std::size_t>(frames * format.bytesPerFrame()));
     } else {
         if (m_volume.isActive()) {
-            m_volume.process(m_convertBuffer.data(), frames, format.channels);
+            m_volume.process(m_rate.buffer.data(), frames, format.channels);
         }
-        fromDouble(m_convertBuffer.data(), format, frames, m_convertBytes.data(), m_dither);
+        fromDouble(m_rate.buffer.data(), format, frames, m_rate.bytes.data(), m_dither);
     }
-    writeToRing(m_convertBytes.data(), frames);
+    writeToRing(m_rate.bytes.data(), frames);
     return true;
 }
 
@@ -276,11 +275,11 @@ void PlaybackEngine::failConverter(QString message) {
     }
     {
         const std::lock_guard lock(m_stateMutex);
-        m_converterError = std::move(message);
+        m_rate.error = std::move(message);
     }
     // 緩衝裡剩下的照常送完；之後補的靜音是刻意的（上層會重開），不算欠載
-    m_switching.store(true, std::memory_order_release);
-    m_converterFailed.store(true, std::memory_order_release);
+    m_requests.switching.store(true, std::memory_order_release);
+    m_rate.failed.store(true, std::memory_order_release);
 }
 
 void PlaybackEngine::applyPlan(Status& status, const OutputPlan& plan) const {
@@ -293,18 +292,32 @@ void PlaybackEngine::applyPlan(Status& status, const OutputPlan& plan) const {
     if (plan.state == RateConversionStatus::State::Converting ||
         plan.state == RateConversionStatus::State::NotHigher ||
         plan.state == RateConversionStatus::State::Unsupported) {
-        rate.deviceRates = m_caps.rates;
+        rate.deviceRates = m_rate.caps.rates;
     }
     status.rateReason.clear();
+    status.rateDetail.clear();
     if (plan.state == RateConversionStatus::State::ToDsd) {
+        status.rateDetail = QStringLiteral("DSD%1").arg(DsdFormat::from(plan.output).multiplier());
         // 經 DoP 或原生 DSD 都回報調變出來的 DSD 位元率
         rate.outputRate = plan.output.dsdRate;
         status.rateReason = QCoreApplication::translate("PlaybackEngine", "PCM 轉 DSD（調變）");
     }
+    if (plan.state == RateConversionStatus::State::DsdRemodulated) {
+        // 三個速率寫在同一項（AC-31-2）；經 DoP 或原生 DSD 都回報調變出來的 DSD 位元率
+        rate.outputRate = plan.output.dsdRate;
+        rate.intermediateRate = plan.pcm.rate;
+        status.rateDetail = QStringLiteral("DSD%1").arg(DsdFormat::from(plan.output).multiplier());
+        status.rateReason =
+            QCoreApplication::translate("PlaybackEngine", "DSD%1 → PCM %2 kHz → %3（重新調變）")
+                .arg(DsdFormat::from(status.sourceFormat).multiplier())
+                .arg(khz(plan.pcm.rate), status.rateDetail);
+    }
     status.rate = rate;
-    if (plan.convert && plan.state != RateConversionStatus::State::ToDsd) {
+    if (plan.state == RateConversionStatus::State::Converting) {
         status.rateReason = QCoreApplication::translate("PlaybackEngine", "升頻 %1 → %2 kHz")
                                 .arg(khz(status.sourceFormat.rate), khz(plan.output.rate));
+        status.rateDetail =
+            QStringLiteral("%1 → %2 kHz").arg(khz(status.sourceFormat.rate), khz(plan.output.rate));
     }
 }
 
@@ -321,6 +334,12 @@ void PlaybackEngine::replaceProcessors(const AudioFormat& format, const TrackRef
         processor->prepareTrack(format, track);
     }
     const std::lock_guard lock(m_stateMutex);
+    // 前一首還在緩衝裡、還在聽：和換掉處理器在同一把鎖內留下它的清單，下一首的標記放進來之前
+    // status() 才不會讀到下一首的
+    if (!m_marks.empty()) {
+        m_marks.back().status.processors = activeProcessors();
+        m_marks.back().decoded = true;
+    }
     m_processors.swap(processors);
 }
 

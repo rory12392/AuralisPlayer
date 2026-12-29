@@ -50,7 +50,7 @@ void PlaybackEngine::produceDsdChunk(qint64 frames) {
 
 void PlaybackEngine::setVolume(int percent) noexcept {
     m_volume.setPercent(percent);
-    m_volumeDirty.store(true, std::memory_order_release);
+    m_requests.volumeDirty.store(true, std::memory_order_release);
 }
 
 } // namespace auralis::core

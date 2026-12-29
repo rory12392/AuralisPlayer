@@ -4,7 +4,8 @@ import Auralis.Ui
 import Auralis.Lib
 
 // 藝人（畫面規格 S-05，US-10 AC-3）：左欄藝人清單（寬 280、列高 rowHeightCompact、右側專輯數，
-// 頂端「全部藝人」），右邊是所選藝人的專輯，用專輯頁目前的檢視方式（LibraryAlbums.view）顯示。
+// 頂端「全部藝人」），右邊是所選藝人的專輯，用專輯頁目前的檢視方式（LibraryAlbums.view）顯示，
+// 選了某位藝人時上方有頁首（ArtistHeader，T-236）。
 // 以專輯藝人分組，沒有專輯藝人時用第一首的藝人，「Various Artists」不拆開（LibraryArtists）。
 // 資料和專輯頁共用（LibraryAlbums 讀好的專輯），掃描中每 3 秒重讀。
 // 狀態：載入（Skeleton）、空音樂庫、錯誤（ErrorBlock＋重試）。右邊專輯的選取、右鍵選單與拖放在三種檢視裡（T-25）；
@@ -18,8 +19,10 @@ Item {
     readonly property bool empty: LibraryArtists.loaded && LibraryArtists.artistCount === 0
     readonly property string countText: LibraryArtists.loaded && !empty
         ? qsTr("%1 張專輯").arg(Number(LibraryArtists.count).toLocaleString(Qt.locale(), "f", 0)) : ""
-    // 主視窗的狀態列（PageArea）
-    property string statusText: countText
+    // 選了某位藝人（不是「全部藝人」）：右邊上方有他的頁首
+    readonly property bool oneArtist: LibraryArtists.selectedRow > 0
+    // 主視窗的狀態列（PageArea）；有頁首時專輯數寫在頁首，不重複
+    property string statusText: oneArtist ? "" : countText
     // 狀態列左側的選取說明（T-25，目前的檢視以 Binding 填入）
     property string statusTextLeft
 
@@ -28,9 +31,22 @@ Item {
     // （T-200：藝人是音樂庫頁的分頁，用舊 id library/artists 或 library {tab: artists} 開）
     readonly property var artistParam: LibraryTabs.tabForPage(Navigator.currentPage, Navigator.params) === "artists"
                                        ? Navigator.params.artist : undefined
-    onArtistParamChanged: {
-        if (artistParam !== undefined)
-            LibraryArtists.selectArtist(String(artistParam))
+    // 每次「前往藝人」不同的 request：同一次只套用一次，切分頁、返回時留在使用者改選的藝人；
+    // 再按一次同一位藝人時會變，重新選。沒帶時每次都套用（T-205）
+    readonly property var artistRequest: artistParam !== undefined ? Navigator.params.request : undefined
+    onArtistParamChanged: applyArtistParam()
+    onArtistRequestChanged: applyArtistParam()
+
+    // 頁面建好才套用：建立途中左欄的 ListView 會先選第一列，同一個 request 又只能套用一次
+    property bool completed: false
+
+    // 兩個屬性先後改變，直接讀 Navigator.params 才不會拿到一新一舊
+    function applyArtistParam() {
+        if (!page.completed || LibraryTabs.tabForPage(Navigator.currentPage, Navigator.params) !== "artists")
+            return
+        const artist = Navigator.params.artist
+        if (artist !== undefined && LibraryTabs.takeArtistRequest(Navigator.params.request))
+            LibraryArtists.selectArtist(String(artist))
     }
 
     // S-05 的左欄寬（沒有對應的 token，見模組規格整合待辦）
@@ -45,8 +61,8 @@ Item {
 
     Component.onCompleted: {
         LibraryArtists.load()
-        if (artistParam !== undefined)
-            LibraryArtists.selectArtist(String(artistParam))
+        page.completed = true
+        page.applyArtistParam()
     }
 
     // 掃描中定時重讀（同專輯頁），新藝人與專輯逐步出現
@@ -75,13 +91,18 @@ Item {
         ScrollBar.vertical: ScrollBar {}
         WheelScroll { flickable: artistList; lineHeight: Theme.rowHeightCompact }
 
+        // 建立途中 ListView 會自己選第一列：還原之前不當成使用者選的，切分頁回來才留在原本的藝人（T-205）
+        property bool restored: false
         // 上下鍵移動就換右邊的專輯
         onCurrentIndexChanged: {
-            if (currentIndex >= 0 && currentIndex !== LibraryArtists.selectedRow)
+            if (restored && currentIndex >= 0 && currentIndex !== LibraryArtists.selectedRow)
                 LibraryArtists.select(currentIndex)
         }
         // 選取由 LibraryArtists 記住（重讀後列號可能變）：跟著它
-        Component.onCompleted: currentIndex = LibraryArtists.selectedRow
+        Component.onCompleted: {
+            currentIndex = LibraryArtists.selectedRow
+            restored = true
+        }
         Connections {
             target: LibraryArtists
             function onSelectionChanged() {
@@ -122,12 +143,19 @@ Item {
         color: Theme.line
     }
 
-    // ---- 右邊：所選藝人的專輯（專輯頁目前的檢視方式）----
+    // ---- 右邊：頁首（選了某位藝人時）與專輯（專輯頁目前的檢視方式）----
+    ArtistHeader {
+        id: artistHeader
+        visible: artistList.visible && page.oneArtist
+        height: visible ? implicitHeight : 0
+        anchors { left: divider.right; right: parent.right; top: parent.top }
+    }
+
     Loader {
         id: viewLoader
         objectName: "artistAlbumsLoader"
         visible: artistList.visible
-        anchors { left: divider.right; right: parent.right; top: parent.top; bottom: parent.bottom }
+        anchors { left: divider.right; right: parent.right; top: artistHeader.bottom; bottom: parent.bottom }
         sourceComponent: LibraryAlbums.view === "list" ? listView
                          : LibraryAlbums.view === "detail" ? detailView : gridView
     }
@@ -179,9 +207,12 @@ Item {
         objectName: "artistsEmpty"
         visible: page.empty
         anchors.fill: parent
-        title: qsTr("音樂庫裡還沒有藝人")
-        description: qsTr("加入音樂資料夾後，藝人會出現在這裡。")
-        actionText: qsTr("加入音樂資料夾")
+        // 第一位藝人還沒掃描出來：不請人加入資料夾
+        readonly property bool scanning: Library.scanning && !Library.scanDeferred
+        title: scanning ? qsTr("正在掃描音樂庫") : qsTr("音樂庫裡還沒有藝人")
+        description: scanning ? qsTr("掃描到的藝人會陸續出現在這裡。")
+                              : qsTr("加入音樂資料夾後，藝人會出現在這裡。")
+        actionText: scanning ? "" : qsTr("加入音樂資料夾")
         onAction: Library.chooseFolder()
     }
 
